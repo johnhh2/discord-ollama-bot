@@ -49,6 +49,7 @@ from src.property_repair import auto_repair, auto_repair_on, claim_report
 from src.confirm_view import confirm_purchase
 from src.steal_view import open_steal_panel
 from src.rankings_view import send_rankings
+from src.crime_result import retry_mug, retry_property, retry_steal, show_crime_result
 from src.crime_view import CrimeView
 from src.wallet_view import WalletView
 from src.reactions import seed_reactions
@@ -928,7 +929,8 @@ class EconomyCog(commands.Cog):
 
             if stolen > 0:
                 await _ping_robbed(ctx, victim_id, "robbed", refunded)
-            await msg.edit(embed=result_embed)
+            await show_crime_result(self.bot, ctx, msg, result_embed,
+                                    retry=None if stolen else retry_steal(target, tier_num))
 
             await try_set_crime_record(
                 ctx.channel, ctx.guild, stolen, thief_id, ctx.author.display_name,
@@ -1079,7 +1081,8 @@ class EconomyCog(commands.Cog):
             else:
                 lines.append("You got lucky — no jail time.")
             lines.append(f"Balance: **{await get_balance(thief_id):,} 🪙**")
-            await msg.edit(embed=emb(title, "\n".join(lines), colour))
+            await show_crime_result(self.bot, ctx, msg, emb(title, "\n".join(lines), colour),
+                                    retry=None if success else retry_property(prop))
 
             # The owner's daily claim reports these (src/property_repair.py).
             owner_data = state.economy["users"][str(owner_id)]
@@ -1893,7 +1896,9 @@ class EconomyCog(commands.Cog):
                 )
             if actual_steal > 0:
                 await _ping_robbed(ctx, target.id, "mugged", refunded)
-            await msg.edit(embed=result_embed)
+            # A mug only fails when the target's wallet emptied during the animation.
+            await show_crime_result(self.bot, ctx, msg, result_embed,
+                                    retry=None if actual_steal else retry_mug(target, parsed))
             # No crime-record offer: the mugger pockets nothing (see
             # CRIME_RECORD_CATEGORY).
         finally:

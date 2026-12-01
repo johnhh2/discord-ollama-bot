@@ -1,6 +1,7 @@
 """A row of buttons under a help card, each running a typed command.
 
-`!chess`, `!puzzle`, `!count` / `!counter` and the free `!flip` carry one.
+`!chess`, `!puzzle`, `!count` / `!counter` and the free `!flip` carry one, and
+so does a finished `!steal` / `!mug` (src/crime_result.py).
 A button with `fields` opens a modal first; either way the press ends in the
 command's own callback through `forwarding` (see CLAUDE.md: Buttons that run
 commands), for the presser, after `refusal_for` and `is_silenced`. `build`
@@ -44,6 +45,7 @@ class Action:
     style: discord.ButtonStyle = discord.ButtonStyle.secondary
     row: int = 0
     level: bool = True                 # apply the level lock (refusal_for)
+    once: bool = False                 # the first press that isn't refused removes the row
 
 
 def member(guild, values: dict, key: str = "user"):
@@ -85,11 +87,21 @@ class CommandMenu(ui.View):
         if refusal:
             await interaction.response.send_message(refusal, ephemeral=True)
             return
+        if action.once:
+            if self.is_finished():  # a second press already on its way
+                await interaction.response.defer()
+                return
+            self.stop()  # claimed before any await
         if not interaction.response.is_done():
             await interaction.response.defer()
+        if action.once:
+            await self.strip()
         await forward(ctx, command, *built.args, **built.kwargs)
 
     async def on_timeout(self) -> None:
+        await self.strip()
+
+    async def strip(self) -> None:
         if self.message is not None:
             try:
                 await self.message.edit(view=None)
