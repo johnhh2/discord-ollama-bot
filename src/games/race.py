@@ -150,8 +150,8 @@ async def play_bot_race(author, channel, guild, amount: int, bot_lane, *,
 
     Nothing is registered in state.active_race_games: this is a personal
     gamble like !flip, so any number can run in one channel at once and
-    `!stop` doesn't apply. Shared by `!race @Bot [amount]` and the dailies
-    🏇 claim, which is why it takes (author, channel, guild) rather than a
+    `!stop` doesn't apply. Shared by `!race @Bot [amount]` and the 🏇
+    scratchoff bet, which is why it takes (author, channel, guild) rather than a
     Context. `bot_lane` is the bot's identity in this guild (a Member, or
     the client user as a fallback) — only .id and .display_name are read.
 

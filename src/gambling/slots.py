@@ -93,7 +93,7 @@ async def play_slots(author, channel, guild, amount: int, record_exclude: int = 
                      roll_again: bool = False):
     """Spin the slots for `author` betting `amount`, announcing in `channel`.
 
-    Takes no commands.Context so the dailies-channel reaction claim can bet a
+    Takes no commands.Context so the bet buttons under scratchoffs can bet a
     player's claim (daily reward + scratchoff winnings). `amount` is assumed
     validated (>= SLOT_MIN_BET).
 

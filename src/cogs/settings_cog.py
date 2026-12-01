@@ -591,6 +591,7 @@ class SettingsCog(commands.Cog):
             cfg.pop("dailies_message_id", None)
             cfg.pop("dailies_reset_day", None)
             cfg.pop("dailies_keep_ids", None)
+            cfg.pop("dailies_emojis", None)
             await save_guild_settings()
             # Best-effort: remove the claim embed we left behind.
             if old_ch_id and old_msg_id:
@@ -609,13 +610,14 @@ class SettingsCog(commands.Cog):
             cfg.pop("dailies_message_id", None)
             cfg.pop("dailies_reset_day", None)
             cfg.pop("dailies_keep_ids", None)
+            cfg.pop("dailies_emojis", None)
             await save_guild_settings()
             await refresh_dailies_channel(self.bot, ctx.guild.id)
             await ctx.send(embed=emb(
                 "🪙 Dailies Channel",
                 f"{channel.mention} is now the dailies channel. I'll keep it cleared except for the "
-                f"**Claim your dailies** embed — reacting 🗓️ there instantly claims the daily reward and "
-                f"uses all daily scratchoffs (🪙 also coin-flips the winnings, 🎰 bets them on slots). "
+                f"**Claim your dailies** embed — reacting 🗓️ there claims the daily reward and plays "
+                f"all daily scratchoffs, which then offer a bet, and ⚙️ opens a player's own dailies settings. "
                 f"Claims reset at the 5am CT daily reset; everything else posted there is deleted "
                 f"after 5 minutes.",
                 C_GREEN,

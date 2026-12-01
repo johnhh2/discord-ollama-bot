@@ -1,6 +1,6 @@
 """Tier E: scratchoff daily-limit logic.
 
-The eligibility check at the top of play_scratchoffs was extracted into
+The eligibility check play_scratchoffs starts from was extracted into
 scratchoff_attempts_remaining(user, today) so the rollover + cap can be
 tested in isolation. The full command (RNG card draw, payout tiers,
 streak/role logic) is integration territory; the daily-limit invariant
@@ -14,11 +14,13 @@ import pytest
 import src.state as _state
 import src.economy as _economy
 from src.gambling.scratchoff import (
-    BASE_TITLE, BONUS_TITLE, _DIVIDER,
-    ScratchoffCog, scratchoff_attempts_remaining, play_scratchoffs,
+    ScratchoffCog, play_scratchoffs,
 )
+from src.gambling.scratch_day import scratchoff_attempts_remaining
+from src.gambling.scratch_view import BASE_TITLE, BONUS_TITLE
 
 from tests.fakes.discord import FakeCtx, FakeMember, FakeGuild, FakeChannel
+from tests.fakes.layout import card_lines, layout_text, layout_title
 
 
 class TestScratchoffAttemptsRemaining:
@@ -72,13 +74,12 @@ class TestScratchoffAttemptsRemaining:
         assert user == {"scratch_date": "2026-05-02", "scratch_used": 2}
 
 
-def _cards(embeds) -> list:
-    """The per-card lines of the result embeds."""
-    return [ln for e in embeds for ln in e.description.splitlines() if ln.startswith("**Card ")]
+def _cards(views) -> list:
+    return [line for v in views for line in card_lines(v)]
 
 
-def _labels(embed) -> list:
-    return [line.split(":")[0].strip("*") for line in _cards([embed])]
+def _labels(view) -> list:
+    return [line.split(":")[0].strip("*") for line in card_lines(view)]
 
 
 class _StubBot:
@@ -110,8 +111,8 @@ async def test_scratches_role_grant_announced_after_third_card(db, monkeypatch):
     _state.economy["users"]["1"]["scratch_date"] = today
     _state.economy["users"]["1"]["scratch_used"] = 0
 
-    # Card embeds and the role announcement both post via ctx.channel.send;
-    # classify by payload shape — cards are embeds, the announcement is plain
+    # Cards and the role announcement both post via ctx.channel.send;
+    # classify by payload shape — cards are layouts, the announcement is plain
     # content. One ordered list is what proves ordering.
     author = FakeMember(uid=1, display_name="player")
     guild = FakeGuild(gid=guild_id)
@@ -121,12 +122,11 @@ async def test_scratches_role_grant_announced_after_third_card(db, monkeypatch):
 
     events: list[tuple[str, str]] = []
 
-    async def record_channel_send(content=None, *, embed=None, **kwargs):
-        if embed is not None:
-            # The batch also posts a "🏆 New Record!" embed for the best
-            # scratchoff day; classify on title so it isn't counted as a card.
-            kind = "card" if embed.title == BASE_TITLE else "record"
-            events.append((kind, embed.title))
+    async def record_channel_send(content=None, *, embed=None, view=None, **kwargs):
+        if view is not None:
+            events.append(("card", layout_title(view)))
+        elif embed is not None:
+            events.append(("record", embed.title))
         else:
             events.append(("role_announce", content or ""))
         return None
@@ -202,6 +202,7 @@ async def test_concurrent_scratchoff_invocations_cap_at_three(monkeypatch):
     # global conftest stubs don't reach these bindings. Patch them too so
     # the test doesn't drift into real DB I/O via save_leveling.
     monkeypatch.setattr("src.gambling.scratchoff.save_economy", _noop_async)
+    monkeypatch.setattr("src.gambling.scratch_view.save_economy", _noop_async)
     monkeypatch.setattr("src.gambling.scratchoff.grant_xp", _noop_grant_xp)
 
     author = FakeMember(uid=1, display_name="player")
@@ -214,9 +215,9 @@ async def test_concurrent_scratchoff_invocations_cap_at_three(monkeypatch):
 
     embeds: list = []
 
-    async def record_send(content=None, *, embed=None, **kwargs):
-        if embed is not None and embed.title == BASE_TITLE:
-            embeds.append(embed)
+    async def record_send(content=None, *, view=None, **kwargs):
+        if view is not None:
+            embeds.append(view)
         return None
 
     ctx.channel.send = record_send
@@ -269,9 +270,9 @@ async def _run_rigged_batch(monkeypatch, uid: int, roll: float) -> list[bool]:
     channel = FakeChannel(ch_id=100)
     embeds: list = []
 
-    async def record_send(content=None, *, embed=None, **kwargs):
-        if embed is not None and embed.title == BASE_TITLE:
-            embeds.append(embed)
+    async def record_send(content=None, *, view=None, **kwargs):
+        if view is not None:
+            embeds.append(view)
         return None
 
     channel.send = record_send
@@ -301,13 +302,13 @@ async def test_scratch_rig_guaranteed_by_last_card(db, monkeypatch):
     assert 22 not in _state.rigged_scratch
 
 
-# ── Result embeds: base cards in one, artifact extras in another ──────────────
+# ── Result messages: base cards in one, artifact extras in another ──────────────
 
 async def _result_embeds(monkeypatch, uid: int, *, used: int = 0, cap: int = 5) -> list:
     """Play with no matches except a 1-match rig on the day's last card."""
     today = "2026-05-02"
     monkeypatch.setattr("src.gambling.scratchoff._ct_today", lambda: today)
-    monkeypatch.setattr("src.gambling.scratchoff.scratchoff_daily_cap", lambda uid: cap)
+    monkeypatch.setattr("src.gambling.scratch_day.scratchoff_daily_cap", lambda uid: cap)
     draws = {"n": 0}
 
     def _fake_choices(pop, k):
@@ -327,13 +328,13 @@ async def _result_embeds(monkeypatch, uid: int, *, used: int = 0, cap: int = 5) 
     channel = FakeChannel(ch_id=100)
     embeds: list = []
 
-    async def record_send(content=None, *, embed=None, **kwargs):
-        embeds.append(embed)
+    async def record_send(content=None, *, view=None, **kwargs):
+        embeds.append(view)
 
     channel.send = record_send
-    won = await play_scratchoffs(
+    await play_scratchoffs(
         _StubBot(), FakeMember(uid=uid, display_name="player"), channel, guild=None)
-    assert won == 100
+    assert user["balance"] == 100
     return embeds
 
 
@@ -341,21 +342,21 @@ async def _result_embeds(monkeypatch, uid: int, *, used: int = 0, cap: int = 5) 
 async def test_bonus_cards_get_their_own_embed(db, monkeypatch):
     base, bonus = await _result_embeds(monkeypatch, 31)
 
-    assert (base.title, bonus.title) == (BASE_TITLE, BONUS_TITLE)
+    assert (layout_title(base), layout_title(bonus)) == (BASE_TITLE, BONUS_TITLE)
     assert _labels(base) == ["Card 1", "Card 2", "Card 3"]
     assert _labels(bonus) == ["Card 1", "Card 2"]
     # Dividers set the goal, the one-line results and the summary apart.
-    goal, cards, _summary = base.description.split(f"\n{_DIVIDER}\n")
+    goal, cards, _summary = layout_text(base).split("\n---\n")
     assert "Daily Goal" in goal
     assert cards.splitlines() == _cards([base])
-    # The base embed right above already shows the goal.
-    cards, _summary = bonus.description.split(f"\n{_DIVIDER}\n")
-    assert cards.splitlines() == _cards([bonus])
+    # The base message right above already shows the goal.
+    cards, _summary = layout_text(bonus).split("\n---\n")
+    assert cards.splitlines()[1:] == _cards([bonus])
     assert _cards([base])[0] == "**Card 1:** 🍋 🍋 🍋 🍋 (❌ No matches)"
     assert _cards([bonus])[-1].endswith("(⭐ 1 Match! +100 🪙)")
-    # Each embed totals only its own cards.
-    assert base.description.endswith("**player** didn't win anything.\nAttempts left: 2/5")
-    assert bonus.description.endswith("**player** won **100** 🪙!\nAttempts left: 0/5")
+    # Each message totals only its own cards.
+    assert layout_text(base).endswith("**player** didn't win anything.")
+    assert "**player** won **100** 🪙!" in layout_text(bonus)
 
 
 @pytest.mark.asyncio
@@ -367,5 +368,5 @@ async def test_bonus_cards_get_their_own_embed(db, monkeypatch):
 ])
 async def test_goal_is_shown_once_on_the_first_embed(db, monkeypatch, used, cap, expected):
     embeds = await _result_embeds(monkeypatch, 32, used=used, cap=cap)
-    assert [(e.title, _labels(e)) for e in embeds] == expected
-    assert ["Daily Goal" in e.description for e in embeds] == [True, False][:len(embeds)]
+    assert [(layout_title(e), _labels(e)) for e in embeds] == expected
+    assert ["Daily Goal" in layout_text(e) for e in embeds] == [True, False][:len(embeds)]

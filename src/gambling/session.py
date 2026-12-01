@@ -68,7 +68,7 @@ GAMBLING_THREAD_COMMANDS: frozenset[str] = frozenset({
 GAMBLING_THREAD_COMMAND_LINES: tuple[str, ...] = (
     "`!slots <amount>` — 3-reel slot machine with progressive jackpot",
     "`!flip <amount>` — 50/50 coinflip",
-    "`!scratches` — all of your daily scratchoffs at once",
+    "`!scratches` — all of your daily scratchoffs",
     "`!blackjack <amount>` — Hit / Stand / Double Down",
     "`!race @user [@user …] [amount]` — race against others",
     "`!stop` — close the thread (owner or admin)",

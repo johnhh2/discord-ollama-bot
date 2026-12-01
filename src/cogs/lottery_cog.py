@@ -30,7 +30,7 @@ from src import state, status_manager
 
 
 # One purchasable ticket per user per server per gameplay-day — sold from the
-# dailies-channel 🎟️ button or the confirm prompt on !lottery. No bulk
+# 🎟️ button under finished scratchoffs or the confirm prompt on !lottery. No bulk
 # buying, no discounts.
 DAILY_TICKET_PRICE = 1000
 # Of each 1,000 🪙 ticket: 700 to the prize pool, 300 to the guild house
@@ -128,13 +128,8 @@ def _pre_draw_lock(now_cst) -> bool:
 
 def _post_draw_lock(now_cst) -> bool:
     """From the 6pm CT draw on the 1st until the 5am CT dailies reset on the
-    2nd: the fresh lottery takes no tickets on draw day.
-
-    The dailies-channel 🎟️ reaction is one click per claim embed, and the
-    embed (with its reactions) is only reposted at the 5am reset — anyone
-    who had already clicked 🎟️ that day would have to un-react and re-react
-    to buy into the new pot. Holding sales until the reset hands everyone a
-    fresh button. Sales only; free chess-win tickets still land in the new pot.
+    2nd: the fresh lottery takes no tickets on draw day. Sales only; free
+    chess-win tickets still land in the new pot.
     """
     if now_cst.day == 1:
         return now_cst.hour >= 18
@@ -362,9 +357,9 @@ class LotteryCog(commands.Cog):
     async def buy_daily_ticket(self, member, channel, guild, *, silent: bool = False) -> None:
         """Buy `member`'s once-a-day 1,000 🪙 ticket for this guild's lottery.
 
-        Backs both purchase paths: the dailies-channel 🎟️ reaction
-        (src/cogs/dailies_cog.py, silent=True — the sweeper cleans the
-        results up after 5 minutes) and the !lottery confirm prompt.
+        Backs both purchase paths: the 🎟️ button under finished scratchoffs
+        (src/gambling/scratch_view.py, silent=True) and the !lottery confirm
+        prompt.
         """
         uid = member.id
         if getattr(member, "bot", False):
@@ -588,7 +583,7 @@ class LotteryCog(commands.Cog):
             return
         # buy_daily_ticket re-checks the gate and the lock window itself —
         # both may have changed during the confirm wait (e.g. a concurrent
-        # dailies 🎟️ click).
+        # 🎟️ button click).
         await self.buy_daily_ticket(ctx.author, ctx.channel, ctx.guild)
 
 

@@ -394,12 +394,14 @@ async def test_level_unlocks_stop_advertising_switched_off_features():
 
 
 async def test_dailies_embed_offers_only_the_claim_button_without_gambling():
-    from src.cogs.dailies_cog import DAILIES_ALL_EMOJIS, DAILIES_CLAIM_EMOJI, _dailies_body, _dailies_emojis
+    from src.cogs.dailies_cog import (
+        DAILIES_ALL_EMOJIS, DAILIES_CLAIM_EMOJI, DAILIES_SETTINGS_EMOJI, _dailies_body, _dailies_emojis,
+    )
     assert _dailies_emojis(GID) == DAILIES_ALL_EMOJIS
     set_feature(GID, "gambling", False)
     assert _dailies_emojis(GID) == (DAILIES_CLAIM_EMOJI,)
     body = _dailies_body(GID)
-    assert "scratchoff" not in body and "🎰" not in body and DAILIES_CLAIM_EMOJI in body
+    assert "scratchoff" not in body and DAILIES_SETTINGS_EMOJI not in body and DAILIES_CLAIM_EMOJI in body
 
 
 async def test_tips_skip_commands_the_server_switched_off(monkeypatch):

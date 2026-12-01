@@ -1,0 +1,392 @@
+"""The scratchoff messages and their buttons.
+
+A day's cards show as one message per group (src/gambling/scratch_day.py).
+They are Components V2 layouts because only a Section can put a Scratch
+button beside the line that becomes its result; an embed's buttons all sit
+underneath. A V2 message can't carry an embed or go back to one.
+
+The last message also carries the buttons that act on the whole day: Scratch
+all while cards are left, then the bets and the lottery ticket.
+
+Every button is a DynamicItem, registered in ScratchoffCog.cog_load, whose
+custom_id names the player and the day. Messages are always rebuilt from the
+saved record, so any copy of one still works after a restart, and a fresh
+view per edit keeps discord.py from unregistering the buttons (it drops the
+patterns that disappear between two edits of the same view).
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from weakref import WeakValueDictionary
+
+import discord
+from discord import ui
+
+from src import state
+from src.config import SCRATCHOFF_MAX_DAILY, SLOT_MIN_BET
+from src.dailies import (
+    DAILIES_KEEP_MIN, keep_in_dailies_channel, keep_message_in_dailies_channel, release_dailies_message,
+)
+from src.economy import _ct_today
+from src.forwarding import button_context, refusal_for
+from src.gambling.flip import play_flip
+from src.gambling.scratch_day import (
+    BONUS, bet_stake, get_day, group_of, last_group, open_cards, revealed, take_stake, winnings,
+)
+from src.gambling.slots import play_slots
+from src.games.race import play_bot_race
+from src.guild_config import get_guild_cfg
+from src.helpers import C_GOLD, C_GREEN, C_RED
+from src.permissions import gate_channel_ids, is_silenced
+from src.persistence import save_economy
+
+BASE_TITLE = "🎫 Daily Scratchoffs"
+BONUS_TITLE = "🎁 Bonus Scratchoffs"
+
+_MATCH_LABELS = {
+    0: "❌ No matches",
+    1: "⭐ 1 Match!",
+    2: "🎉 2 Matches!",
+    3: "🏆 3 Matches!",
+    4: "💎 4 Matches!",
+}
+
+# kind → (emoji, label, the command whose gates it shares)
+BETS = {
+    "flip": ("🪙", "Flip", "flip"),
+    "slots": ("🎰", "Slots", "slots"),
+    "race": ("🏇", "Race", "race"),
+}
+
+# V2 text is message content, so unlike an embed's it would ping a mention
+# hidden in a display name.
+_NO_PINGS = discord.AllowedMentions.none()
+
+# Serializes one player's edits, so a slow one can't land last with older cards.
+_locks: "WeakValueDictionary[int, asyncio.Lock]" = WeakValueDictionary()
+
+
+def _lock(uid: int) -> asyncio.Lock:
+    lock = _locks.get(uid)
+    if lock is None:
+        lock = _locks[uid] = asyncio.Lock()
+    return lock
+
+
+# ── rendering ────────────────────────────────────────────────────────────────
+
+def _result_text(number: int, result: dict) -> str:
+    outcome = _MATCH_LABELS[result["matches"]]
+    if result["payout"] > 0:
+        outcome += f" +{result['payout']:,} 🪙"
+    return f"**Card {number}:** {' '.join(result['card'])} ({outcome})"
+
+
+def _can_buy_ticket(uid: int, guild_id: "int | None", channel_id: int, today: str) -> bool:
+    # Gambling threads run only their own games, and the lottery isn't one.
+    if guild_id is None or channel_id in state.gambling_threads:
+        return False
+    if not get_guild_cfg(guild_id).get("lottery_channel"):
+        return False
+    return (state.lottery_ticket_grants.get((guild_id, uid)) or {}).get("daily_day") != today
+
+
+def _day_buttons(uid: int, guild_id: "int | None", channel_id: int, day: dict, todo: list[int]) -> tuple[str, list]:
+    """The last message's button row and the line that introduces it."""
+    today = day["day"]
+    if todo:
+        return "", [ScratchButton(uid, today, "all")] if len(todo) > 1 else []
+    text, buttons = "", []
+    stake, _exclude = bet_stake(uid, day)
+    if stake > 0:
+        text = f"Bet today's **{stake:,} 🪙**?"
+        buttons = [ScratchBetButton(uid, today, kind, stake) for kind in BETS
+                   if kind != "slots" or stake >= SLOT_MIN_BET]
+    if _can_buy_ticket(uid, guild_id, channel_id, today):
+        buttons.append(ScratchTicketButton(uid, today))
+    return text, buttons
+
+
+def build_message(name: str, uid: int, guild_id: "int | None", channel_id: int, day: dict, group: str, *,
+                  show_goal: bool) -> ui.LayoutView:
+    todo = open_cards(uid, day["day"])
+    shown = revealed(day, group)
+    unopened = [i for i in todo if group_of(i) == group]
+    offset = SCRATCHOFF_MAX_DAILY if group == BONUS else 0
+    won = winnings(day, group)
+
+    box = ui.Container(accent_colour=C_GREEN if won > 0 else C_GOLD if unopened else C_RED)
+    box.add_item(ui.TextDisplay(f"### {BONUS_TITLE if group == BONUS else BASE_TITLE}"))
+    if show_goal:
+        box.add_item(ui.TextDisplay(f"🎯 **Daily Goal**\n{' '.join(day['goal'])}"))
+        box.add_item(ui.Separator())
+
+    # Neighbouring results share one text block; separate ones are spaced apart.
+    lines: list[str] = []
+    for idx in sorted([*shown, *unopened]):
+        if idx in shown:
+            lines.append(_result_text(idx + 1 - offset, day["cards"][str(idx)]))
+            continue
+        if lines:
+            box.add_item(ui.TextDisplay("\n".join(lines)))
+            lines = []
+        box.add_item(ui.Section(
+            ui.TextDisplay(f"**Card {idx + 1 - offset}:**"), accessory=ScratchButton(uid, day["day"], str(idx)),
+        ))
+    if lines:
+        box.add_item(ui.TextDisplay("\n".join(lines)))
+
+    box.add_item(ui.Separator())
+    if won > 0:
+        summary = f"**{name}** won **{won:,}** 🪙!"
+    elif unopened:
+        summary = f"**{name}**, scratch each card to see what you won."
+    else:
+        summary = f"**{name}** didn't win anything."
+    if unopened:
+        summary += f"\nLeft to scratch: {len(unopened)}"
+    if day.get("hint") == group:
+        summary += "\n📊 Use `!scratchoffrewards` to see all payouts!"
+    box.add_item(ui.TextDisplay(summary))
+
+    if group == last_group(day, todo):
+        text, buttons = _day_buttons(uid, guild_id, channel_id, day, todo)
+        if text:
+            box.add_item(ui.TextDisplay(text))
+        if buttons:
+            row = ui.ActionRow()
+            for button in buttons:
+                row.add_item(button)
+            box.add_item(row)
+
+    view = ui.LayoutView(timeout=None)
+    view.add_item(box)
+    return view
+
+
+# ── posting and redrawing ────────────────────────────────────────────────────
+
+def _partial(bot, posted: dict):
+    channel = bot.get_partial_messageable(posted["channel"], guild_id=posted["guild"])
+    return channel.get_partial_message(posted["message"])
+
+
+async def _edit_posted(bot, author, day: dict, *, skip=()) -> None:
+    """Redraw the day's messages, except the ids in `skip`."""
+    for group, posted in list(day["messages"].items()):
+        if posted["message"] in skip:
+            continue
+        view = build_message(author.display_name, author.id, posted["guild"], posted["channel"], day, group,
+                             show_goal=posted["goal"])
+        try:
+            await _partial(bot, posted).edit(view=view, allowed_mentions=_NO_PINGS)
+        except discord.HTTPException:
+            pass  # deleted, or in an archived thread; the saved cards stand
+
+
+def _release_finished(bot, day: dict) -> None:
+    """Let the dailies channel clean up a finished day's messages, except the
+    big wins."""
+    for group, posted in day["messages"].items():
+        if winnings(day, group) < DAILIES_KEEP_MIN:
+            release_dailies_message(bot, posted["guild"], posted["channel"], posted["message"])
+
+
+async def post_cards(bot, author, channel, guild, day: dict, groups: list[str]) -> None:
+    """Post a message for each of `groups`, replacing any it already had."""
+    uid = author.id
+    gid = guild.id if guild else None
+    new_ids = set()
+    async with _lock(uid):
+        for n, group in enumerate(groups):
+            goal = n == 0
+            view = build_message(author.display_name, uid, gid, channel.id, day, group, show_goal=goal)
+            msg = await channel.send(view=view, silent=True, allowed_mentions=_NO_PINGS)
+            replaced = day["messages"].pop(group, None)
+            if msg is not None:
+                day["messages"][group] = {"guild": gid, "channel": channel.id, "message": msg.id, "goal": goal}
+                new_ids.add(msg.id)
+            if open_cards(uid, day["day"]):
+                # Unscratched cards outlive the dailies channel's cleanup.
+                await keep_message_in_dailies_channel(guild, channel, msg)
+            else:
+                await keep_in_dailies_channel(guild, channel, msg, winnings(day, group))
+            if replaced is not None:
+                try:
+                    await _partial(bot, replaced).delete()
+                except discord.HTTPException:
+                    pass  # already gone
+        # An earlier message may have been the one with the day's buttons.
+        await _edit_posted(bot, author, day, skip=new_ids)
+        if not open_cards(uid, day["day"]):
+            _release_finished(bot, day)
+    await save_economy(uid=uid)
+
+
+async def redraw(interaction: discord.Interaction, day: dict, group: str) -> None:
+    """Redraw the pressed message, and the day's others once it's finished
+    (that is when the last one gains the bets)."""
+    author, guild, bot = interaction.user, interaction.guild, interaction.client
+    pressed = interaction.message.id
+    async with _lock(author.id):
+        posted = day["messages"].get(group)
+        goal = posted["goal"] if posted is not None and posted["message"] == pressed else True
+        view = build_message(author.display_name, author.id, guild.id if guild else None,
+                             interaction.channel.id, day, group, show_goal=goal)
+        try:
+            await interaction.edit_original_response(view=view, allowed_mentions=_NO_PINGS)
+        except discord.HTTPException:
+            logging.warning("[scratchoff] couldn't redraw message %s", pressed, exc_info=True)
+        if not open_cards(author.id, day["day"]):
+            await _edit_posted(bot, author, day, skip=(pressed,))
+            _release_finished(bot, day)
+
+
+# ── buttons ──────────────────────────────────────────────────────────────────
+
+def _refusal(interaction: discord.Interaction, day: str, *names: str) -> "str | None":
+    """Why the presser can't use a button that shares `names`' gates, or None."""
+    if day != _ct_today():
+        return "⌛ These scratchoffs expired at the 5am reset. Run `!scratches` for today's."
+    for name in ("scratches", *names):
+        command = interaction.client.get_command(name)
+        refused = refusal_for(button_context(interaction.client, interaction, command), command)
+        if refused:
+            return refused
+    if interaction.guild is not None:
+        cfg = get_guild_cfg(interaction.guild.id)
+        allowed = set(cfg.get("game_channels") or [])
+        if (allowed and interaction.channel.id != cfg.get("dailies_channel")
+                and allowed.isdisjoint(gate_channel_ids(interaction.channel))):
+            return "❌ Gambling isn't allowed in this channel."
+    return None
+
+
+async def _admit(interaction: discord.Interaction, uid: int, day: str, *names: str) -> bool:
+    """Check every gate, then acknowledge the press. Acknowledging is an
+    await, so the caller still has to check the cards or stake after it."""
+    if is_silenced(interaction.user.id, interaction.guild.id if interaction.guild else None):
+        await interaction.response.defer()
+        return False
+    refused = ("Not your scratchoffs. Run `!scratches` for your own." if interaction.user.id != uid
+               else _refusal(interaction, day, *names))
+    if refused:
+        await interaction.response.send_message(refused, ephemeral=True)
+        return False
+    await interaction.response.defer()
+    return day == _ct_today()
+
+
+def _last_group(uid: int, day: dict) -> str:
+    return last_group(day, open_cards(uid, day["day"]))
+
+
+class ScratchButton(ui.DynamicItem[ui.Button],
+                    template=r"scratch:(?P<uid>\d+):(?P<day>[\d-]+):(?P<card>\d+|all)"):
+    """Reveals and pays one card, or every card left."""
+
+    def __init__(self, uid: int, day: str, card: str):
+        super().__init__(ui.Button(
+            label="Scratch all" if card == "all" else "Scratch", emoji="🎫",
+            style=discord.ButtonStyle.secondary if card == "all" else discord.ButtonStyle.primary,
+            custom_id=f"scratch:{uid}:{day}:{card}",
+        ))
+        self.uid, self.day, self.card = uid, day, card
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["uid"]), match["day"], match["card"])
+
+    async def callback(self, interaction: discord.Interaction):
+        # Imported here: scratchoff.py posts these buttons.
+        from src.gambling.scratchoff import announce_finish, reveal_cards
+        if not await _admit(interaction, self.uid, self.day):
+            return
+        day = get_day(self.uid, self.day)
+        # Checked and drawn with no await between (reveal_cards draws before
+        # its first), so a double press or a second copy can't pay twice.
+        todo = open_cards(self.uid, self.day)
+        picked = todo if self.card == "all" else [i for i in todo if i == int(self.card)]
+        group = _last_group(self.uid, day) if self.card == "all" else group_of(int(self.card))
+        if picked:
+            await reveal_cards(interaction.client, interaction.user, interaction.channel, interaction.guild,
+                               day, picked)
+        # Redrawn even when the card was already revealed: this copy is stale.
+        await redraw(interaction, day, group)
+        if picked:
+            await announce_finish(interaction.user, interaction.channel, interaction.guild, day)
+
+
+class ScratchBetButton(ui.DynamicItem[ui.Button],
+                       template=r"scratchbet:(?P<uid>\d+):(?P<day>[\d-]+):(?P<kind>\w+):(?P<stake>\d+)"):
+    """Bets the day's stake, once. The custom_id carries the amount shown, so
+    a press can't bet a different one."""
+
+    def __init__(self, uid: int, day: str, kind: str, stake: int):
+        emoji, label, _command = BETS[kind]
+        super().__init__(ui.Button(label=label, emoji=emoji, style=discord.ButtonStyle.success,
+                                   custom_id=f"scratchbet:{uid}:{day}:{kind}:{stake}"))
+        self.uid, self.day, self.kind, self.stake = uid, day, kind, stake
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["uid"]), match["day"], match["kind"], int(match["stake"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        if not await _admit(interaction, self.uid, self.day, BETS[self.kind][2]):
+            return
+        member, channel, guild = interaction.user, interaction.channel, interaction.guild
+        day = get_day(self.uid, self.day)
+        stake, exclude = bet_stake(self.uid, day)
+        balance = state.economy["users"][str(self.uid)]["balance"]
+        refused = None
+        if open_cards(self.uid, self.day):
+            refused = "Scratch the rest of your cards first."
+        elif stake != self.stake or stake <= 0:
+            refused = "That bet changed or was already made, so I updated the buttons."
+        elif balance < stake and self.uid not in state.godmode_users:
+            refused = f"That bet is **{stake:,} 🪙** and you have **{balance:,} 🪙**."
+        if refused:
+            await redraw(interaction, day, _last_group(self.uid, day))
+            await interaction.followup.send(refused, ephemeral=True)
+            return
+        take_stake(day)  # claimed before any await: one bet per stake
+        await save_economy(uid=self.uid)
+        await redraw(interaction, day, _last_group(self.uid, day))
+        if self.kind == "flip":
+            await play_flip(member, channel, guild, stake, record_exclude=exclude)
+        elif self.kind == "slots":
+            await play_slots(member, channel, guild, stake, record_exclude=exclude)
+        else:
+            # The bot's lane is its guild member (nickname) when cached, else
+            # the client user; play_bot_race reads only .id / .display_name.
+            bot_lane = getattr(guild, "me", None) or interaction.client.user
+            await play_bot_race(member, channel, guild, stake, bot_lane, record_exclude=exclude)
+
+
+class ScratchTicketButton(ui.DynamicItem[ui.Button],
+                          template=r"scratchticket:(?P<uid>\d+):(?P<day>[\d-]+)"):
+    """Buys the day's lottery ticket; LotteryCog holds the once-a-day gate."""
+
+    def __init__(self, uid: int, day: str):
+        super().__init__(ui.Button(label="Lottery ticket", emoji="🎟️", style=discord.ButtonStyle.secondary,
+                                   custom_id=f"scratchticket:{uid}:{day}"))
+        self.uid, self.day = uid, day
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["uid"]), match["day"])
+
+    async def callback(self, interaction: discord.Interaction):
+        if not await _admit(interaction, self.uid, self.day, "lottery"):
+            return
+        lottery = interaction.client.get_cog("LotteryCog")
+        if lottery is None or interaction.guild is None:
+            return
+        await lottery.buy_daily_ticket(interaction.user, interaction.channel, interaction.guild, silent=True)
+        day = get_day(self.uid, self.day)
+        await redraw(interaction, day, _last_group(self.uid, day))
+
+
+SCRATCH_ITEMS = (ScratchButton, ScratchBetButton, ScratchTicketButton)

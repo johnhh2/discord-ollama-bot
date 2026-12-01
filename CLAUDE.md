@@ -169,6 +169,21 @@ Reactions remain only where a flow must survive restarts or be pressed by anyone
 
 Coverage: [tests/test_coin_events.py](tests/test_coin_events.py).
 
+## Scratchoffs and the dailies bet
+
+🗓️ on the dailies embed and `!scratches` (every other spelling is an alias) both run `play_scratchoffs`, which plays every card left. `!daily instant off` gives each card a Scratch button; the default reveals them all. The day's record is `economy_users.scratch_day` ([src/gambling/scratch_day.py](src/gambling/scratch_day.py)); messages and buttons are in [src/gambling/scratch_view.py](src/gambling/scratch_view.py).
+
+- **A card is drawn and paid when it's revealed,** never at posting, so balances and records can't spoil it. Unrevealed cards are unused attempts and expire at 5am.
+- **Check `open_cards` and call `reveal_cards` with no await between.** It draws every card before its first await. Never un-draw one on a later failure, because `add_balance` has already credited the wallet in memory.
+- **One bet per stake.** Flip, slots and race appear only once every card is revealed, on the day's last message. `take_stake` runs before any await, and the custom_id carries the amount, so a changed stake redraws instead of betting. Only the 🗓️ claim adds its reward to the stake.
+- **Messages are Components V2,** which can't hold embeds and whose text pings: pass `allowed_mentions` on every send and edit. Build a fresh view per edit, since reusing one can unregister its `DynamicItem`s.
+- **Every press goes through `_admit`** (silenced, owner, day, command gates, game channel), then re-checks state after its await. Saved messages carry their own guild, since one day's can span servers.
+- **Unfinished cards stay on the dailies channel's keep list** until `release_dailies_message` deletes them, its delay after the last reveal.
+- **⚙️ opens the player's settings** ([src/dailies_settings.py](src/dailies_settings.py)); a pick forwards to `!daily <setting> on|off`. A new one is a `Setting`.
+- **`cfg["dailies_emojis"]` is what the embed was seeded with.** When it differs from `_dailies_emojis`, a refresh updates today's embed in place, so kept results survive.
+
+Coverage: [tests/test_scratch_view.py](tests/test_scratch_view.py), `test_dailies.py`, `test_scratchoff_flow.py`.
+
 ## Schema migrations
 
 Numbered SQL files in [migrations/](migrations/) apply at boot before state loads, via [src/migrations.py](src/migrations.py).
@@ -209,7 +224,7 @@ Each property in `src/properties.py` is a **bot-wide unique deed** (PK `property
 1. **Revenue is derived:** `daily_revenue(cost) = cost * 11 // 1000`. Catalog entries carry only `cost`. Interest curves scale the payout, not this.
 2. **Revenue pays only with the daily claim.** `bank_property_revenue` runs inside the synchronously claimed `daily_date` window of `cmd_daily` and `events._auto_daily`. Don't add a payout loop or collect command without moving that gate.
 3. **Counted in gameplay days** (`economy.gameplay_day`). Each claim banks one day (`claimable_property_revenue`). Each skipped day adds a day to `pending_property_revenue`, capped at `max(10k + cap artifacts, one day's boosted revenue)`; today's rent is never capped. A deed first pays on `max(day after property_paid_at, acquisition day)`. `bank_property_revenue` stamps `property_paid_at` on every claim, owner or not.
-4. **Kept out of the dailies stake unless opted in** (`!daily property`, column `daily_gamble_property`). When staked it is passed as `record_exclude`, which shrinks the record offer, never the payout. Typed `!flip`/`!slots` use `record_exclude=0`. Apply the same split to any new auto-staked income.
+4. **Kept out of the dailies stake unless opted in** (`!daily property`, column `daily_gamble_property`; split by `bet_stake` in `scratch_day.py`). When staked it is passed as `record_exclude`, which shrinks the record offer, never the payout. Typed `!flip`/`!slots` use `record_exclude=0`. Apply the same split to any new auto-staked income.
 5. **`total_assets` and `highest_property_value` are global stats.**
 6. **Buying:** the deed claim and `max_owned()` check run synchronously before `shop_charge`, with rollback. Racing buyers resolve to one owner and one charge.
 7. **Catalog:** never rename a shipped `id`; keep names unique (`find_property` matches ids, names and custom names). New deeds go in the pool (`"pool": True`), appended to their tier's `PROPERTY_RELEASE_ORDER` with a threshold appended to `RELEASE_THRESHOLDS`; never reorder either. Every deed needs `PROPERTY_UPGRADES`, and tier 3+ needs `PROPERTY_SECURITY_UPGRADES` (asserted at load). The level gate uses `user_global_display_level`.

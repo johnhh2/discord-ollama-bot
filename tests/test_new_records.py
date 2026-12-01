@@ -247,7 +247,7 @@ async def test_scratchoff_day_record_combines_the_whole_day(db, monkeypatch):
     uid = 7100
     channel = FakeChannel(ch_id=100)
     await _play(uid, channel)
-    monkeypatch.setattr("src.gambling.scratchoff.scratchoff_daily_cap", lambda uid: 4)
+    monkeypatch.setattr("src.gambling.scratch_day.scratchoff_daily_cap", lambda uid: 4)
     await _play(uid, channel)
 
     expected = 4 * FOUR_MATCH_PAYOUT

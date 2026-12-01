@@ -313,10 +313,8 @@ async def _auto_daily(author, channel, *, reserve_claim: bool = False) -> tuple[
     reaction claim (src/cogs/dailies_cog.py) can reuse it.
 
     Returns (total_awarded, property_portion) — (0, 0) when the daily was
-    already claimed today. The dailies reaction claim uses these to size its
-    flip/slots gamble: the property portion only joins the stake for users
-    who opted in with `!daily property`, and then rides as the gamble's
-    record_exclude so property income can't inflate the flip/slots records.
+    already claimed today. The dailies reaction claim passes these to
+    play_scratchoffs, which adds them to the stake its bet buttons offer.
     It passes `reserve_claim` so auto-repair leaves the claimed coins for that
     stake.
     """
@@ -370,9 +368,9 @@ async def _auto_daily(author, channel, *, reserve_claim: bool = False) -> tuple[
     prop_note = ""
     if prop_rev:
         prop_note = (
-            "\n*Property revenue joins your dailies 🪙/🎰/🏇 stake — `!daily property` to leave it out.*"
+            "\n*Property revenue joins the bet after your dailies scratchoffs — `!daily property off` to leave it out.*"
             if user_data.get("daily_gamble_property", False)
-            else "\n*Property revenue isn't part of the dailies 🪙/🎰/🏇 stake — `!daily property` to include it.*"
+            else "\n*Property revenue isn't part of the bet after your dailies scratchoffs — `!daily property on` to include it.*"
         )
     await channel.send(embed=emb(
         "🪙 Daily Reward",

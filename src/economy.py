@@ -164,14 +164,14 @@ async def announce_new_lottery(
     if sales_open_ts is None:
         intro = (
             "A new lottery has started! Grab your daily 🎟️ with `!lottery` "
-            "or the dailies-channel 🎟️ button"
+            "or the 🎟️ button under your finished scratchoffs"
         )
         sales_line = ""
     else:
         intro = (
             "A new lottery has started! Its 🎟️ go on sale with the dailies "
-            "reset — grab yours daily with `!lottery` or the dailies-channel "
-            "🎟️ button"
+            "reset — grab yours daily with `!lottery` or the 🎟️ button under "
+            "your finished scratchoffs"
         )
         # Kept after **Ends** so the draw stays the embed's first timestamp.
         sales_line = f"\n**Tickets on sale:** <t:{sales_open_ts}:R>"
@@ -1136,6 +1136,8 @@ async def do_daily_reset():
         user["scratch_used"] = 0
         user["scratch_date"] = today
         user["scratch_won_today"] = 0
+        if (user.get("scratch_day") or {}).get("day") != today:  # a claim can beat this tick
+            user["scratch_day"] = None
         user["jailbreak_used"] = False
         user["bot_chess_elo_max_today"] = 0
         user["bot_chess_elo_max_date"] = today

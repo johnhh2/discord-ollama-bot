@@ -532,35 +532,67 @@ class EconomyCog(commands.Cog):
         prop_note = ""
         if prop_rev:
             prop_note = (
-                "\n*Property revenue joins your dailies 🪙/🎰/🏇 stake — `!daily property` to leave it out.*"
+                "\n*Property revenue joins the bet after your dailies scratchoffs — `!daily property off` to leave it out.*"
                 if user_data.get("daily_gamble_property", False)
-                else "\n*Property revenue isn't part of the dailies 🪙/🎰/🏇 stake — `!daily property` to include it.*"
+                else "\n*Property revenue isn't part of the bet after your dailies scratchoffs — `!daily property on` to include it.*"
             )
         await ctx.send(embed=emb("🪙 Daily Reward", f"**{ctx.author.display_name}** claimed **+{DAILY_REWARD:,} 🪙**{prop_str}! Balance: **{await get_balance(uid):,} 🪙**{ins_str}{lapse_str}{theft_str}{prop_note}", C_GREEN))
 
-    @cmd_daily.command(name="property")
-    async def cmd_daily_property(self, ctx: commands.Context):
-        """Toggle whether property revenue joins the dailies 🪙/🎰/🏇 stake.
-        Off by default: revenue always banks with the claim either way."""
+    async def _set_daily_flag(self, ctx, setting: "str | None", key: str, default: bool) -> "bool | None":
+        """Set the invoker's `key` to on/off, or flip it when nothing was
+        typed. Returns the new value, or None after refusing another word."""
         uid = ctx.author.id
         await _ensure_user(uid)
         user_data = state.economy["users"][str(uid)]
-        enabled = not user_data.get("daily_gamble_property", False)
-        user_data["daily_gamble_property"] = enabled
+        word = setting.lower() if setting else None
+        if word not in (None, "on", "off"):
+            name = ctx.command.qualified_name
+            await ctx.send(embed=emb("🗓️ Dailies Settings", f"Use `!{name} on` or `!{name} off`.", C_RED))
+            return None
+        enabled = word == "on" if word else not user_data.get(key, default)
+        user_data[key] = enabled
         await save_economy(uid=uid)
+        return enabled
+
+    @cmd_daily.command(name="property",
+                       help="Choose whether property revenue joins the bet offered after your dailies scratchoffs",
+                       usage="[on|off]")
+    async def cmd_daily_property(self, ctx: commands.Context, setting: str = None):
+        # Off by default: revenue always banks with the claim either way.
+        enabled = await self._set_daily_flag(ctx, setting, "daily_gamble_property", False)
+        if enabled is None:
+            return
         if enabled:
             body = (
-                "Property revenue is now **included** in your dailies 🪙/🎰/🏇 stake — "
-                "reacting gambles the daily reward + property revenue + scratchoff winnings. "
-                "Run `!daily property` again to leave it out."
+                "Property revenue is now **included** in the bet after your dailies scratchoffs, along with "
+                "the daily reward and scratchoff winnings. `!daily property off` leaves it out."
             )
         else:
             body = (
-                "Property revenue is now **left out** of your dailies 🪙/🎰/🏇 stake (the default) — "
-                "it still banks with your claim, but only the daily reward + scratchoff winnings "
-                "are gambled. Run `!daily property` again to include it."
+                "Property revenue is now **left out** of the bet after your dailies scratchoffs (the default). "
+                "It still banks with your claim, but only the daily reward and scratchoff winnings "
+                "are bet. `!daily property on` includes it."
             )
-        await ctx.send(embed=emb("🏠 Dailies Stake", body, C_GREEN))
+        await ctx.send(embed=emb("🏠 Dailies Bet", body, C_GREEN))
+
+    @cmd_daily.command(name="instant",
+                       help="Choose whether your scratchoffs are all revealed at once or one button at a time",
+                       usage="[on|off]")
+    async def cmd_daily_instant(self, ctx: commands.Context, setting: str = None):
+        enabled = await self._set_daily_flag(ctx, setting, "daily_instant", True)
+        if enabled is None:
+            return
+        if enabled:
+            body = (
+                "Your scratchoffs are now **all revealed at once** (the default). "
+                "`!daily instant off` lets you reveal them yourself."
+            )
+        else:
+            body = (
+                "Your scratchoffs now come with a **Scratch button** each, and a card pays when you reveal it. "
+                "Any you haven't revealed by the 5am reset expire. `!daily instant on` reveals them all at once."
+            )
+        await ctx.send(embed=emb("🎫 Instant Scratchoffs", body, C_GREEN))
 
 
     @commands.hybrid_command(name="balance", aliases=["bal", "b", "!", "$", "wallet"],

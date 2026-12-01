@@ -590,6 +590,26 @@ async def test_daily_property_toggle_flips_flag(db):
     assert "left out" in ctx.sent_embeds[-1].description
 
 
+async def test_daily_settings_take_on_and_off(db):
+    """Typed on/off sets the value, so repeating it can't flip it back."""
+    uid = 8108
+    await _economy._ensure_user(uid)
+    cog = EconomyCog(bot=_StubBot())
+    ctx = FakeCtx(author=FakeMember(uid=uid), guild=FakeGuild(gid=1), command_name="daily instant")
+    user = _state.economy["users"][str(uid)]
+
+    for word, expected in (("off", False), ("OFF", False), ("on", True), ("on", True), (None, False)):
+        await cog.cmd_daily_instant.callback(cog, ctx, word)
+        assert user["daily_instant"] is expected
+    await cog.cmd_daily_instant.callback(cog, ctx, "maybe")
+    assert user["daily_instant"] is False
+    assert "`!daily instant on`" in ctx.sent_embeds[-1].description
+
+    for word, expected in (("off", False), ("on", True), ("on", True)):
+        await cog.cmd_daily_property.callback(cog, ctx, word)
+        assert user["daily_gamble_property"] is expected
+
+
 async def test_daily_property_flag_persists(db):
     uid = 8107
     await _economy._ensure_user(uid)

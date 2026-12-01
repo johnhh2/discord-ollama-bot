@@ -2,8 +2,10 @@
 
 Covers the react-to-claim flow end to end against the fake DB:
 - refresh_dailies_channel posts / keeps / reposts the claim embed correctly
-- the 🪙 reaction runs the daily reward + all scratchoffs, capped per day
-- 🪙 / 🎰 / 🏇 then gamble the whole claim (flip, slots, a race against the bot)
+- the 🗓️ reaction runs the daily reward + all scratchoffs, capped per day
+- the buttons under them then bet the whole claim (flip, slots, a race
+  against the bot) or buy the lottery ticket
+- ⚙️ opens the player's dailies settings
 - the 5am rollover tick reposts (clearing reactions)
 - every non-claim message in the channel is scheduled for deletion
 - the !settings dailies-channel subcommand wires the config
@@ -21,16 +23,16 @@ import src.economy as _economy
 from src.config import DAILY_REWARD
 from src.cogs.dailies_cog import (
     DailiesCog, refresh_dailies_channel, DAILIES_TITLE,
-    DAILIES_CLAIM_EMOJI, DAILIES_FLIP_EMOJI, DAILIES_SLOTS_EMOJI,
-    DAILIES_RACE_EMOJI, DAILIES_TICKETS_EMOJI, DAILIES_ALL_EMOJIS,
+    DAILIES_CLAIM_EMOJI, DAILIES_SETTINGS_EMOJI, DAILIES_ALL_EMOJIS,
     _delete_unless_kept,
 )
 from src.cogs.lottery_cog import LotteryCog, DAILY_TICKET_PRICE, TICKET_POOL_SHARE
 from src.cogs.settings_cog import SettingsCog
-from src.gambling.scratchoff import BASE_TITLE, BONUS_TITLE
+from src.gambling.scratch_view import BASE_TITLE, BONUS_TITLE
 import src.persistence as _persistence
 
 from tests.fakes.discord import FakeCtx, FakeMember, FakeGuild
+from tests.fakes.layout import FakePress, button_ids, layout_title, partial_messageable, press
 
 TODAY = "2026-05-02"
 YESTERDAY = "2026-05-01"
@@ -63,7 +65,10 @@ class FakeDailiesChannel:
             id=self._next_id,
             content=content,
             embed=embed,
+            view=kwargs.get("view"),
             add_reaction=AsyncMock(),
+            clear_reactions=AsyncMock(),
+            remove_reaction=AsyncMock(),
             delete=AsyncMock(),
             edit=AsyncMock(),   # the race board is edited in place
         )
@@ -94,6 +99,12 @@ class _StubBot:
     def get_cog(self, name):
         return self.cogs.get(name)
 
+    def get_command(self, name):
+        return SimpleNamespace(name=name, qualified_name=name)
+
+    def get_partial_messageable(self, ch_id, *, guild_id=None):
+        return partial_messageable(self._channel)
+
     def get_guild(self, gid):
         if self._guild is not None and self._guild.id == gid:
             return self._guild
@@ -117,6 +128,7 @@ def _make_cog(bot) -> DailiesCog:
 def _pin_today(monkeypatch, today=TODAY):
     monkeypatch.setattr("src.cogs.dailies_cog._ct_today", lambda: today)
     monkeypatch.setattr("src.gambling.scratchoff._ct_today", lambda: today)
+    monkeypatch.setattr("src.gambling.scratch_view._ct_today", lambda: today)
     monkeypatch.setattr("src.events._ct_today", lambda: today)
 
 
@@ -126,6 +138,28 @@ def _payload(uid=1, guild_id=42, message_id=None, channel_id=500,
         user_id=uid, guild_id=guild_id, message_id=message_id,
         channel_id=channel_id, emoji=emoji, member=member,
     )
+
+
+def _titles(channel) -> list:
+    return [m.embed.title if m.embed is not None else layout_title(m.view)
+            for m in channel.sent if m.embed is not None or m.view is not None]
+
+
+def _card_msgs(channel) -> list:
+    return [m for m in channel.sent if m.embed is None and m.view is not None]
+
+
+async def _claim_then_press(cog, channel, member, guild, prefix: str) -> FakePress:
+    """React 🗓️, then press the button under the scratchoffs whose custom_id
+    starts with `prefix`."""
+    await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
+    return await press(cog.bot, _card_msgs(channel)[-1], member, guild, channel, prefix)
+
+
+FLIP = "scratchbet:1:2026-05-02:flip"
+SLOTS = "scratchbet:1:2026-05-02:slots"
+RACE = "scratchbet:1:2026-05-02:race"
+TICKET = "scratchticket:"
 
 
 # ── refresh_dailies_channel ───────────────────────────────────────────────────
@@ -143,21 +177,14 @@ async def test_refresh_posts_claim_embed_and_reaction(db, monkeypatch):
     assert len(channel.sent) == 1
     claim = channel.sent[0]
     assert claim.embed.title == DAILIES_TITLE
-    assert claim.add_reaction.await_count == 5
-    for emoji in DAILIES_ALL_EMOJIS:
-        claim.add_reaction.assert_any_await(emoji)
-    # The 🎟️ ticket reaction must be added (and thus displayed) last.
-    assert claim.add_reaction.await_args_list[-1].args == (DAILIES_TICKETS_EMOJI,)
-    assert DAILIES_ALL_EMOJIS[-1] == DAILIES_TICKETS_EMOJI
-    # 🏇 sits right before the ticket.
-    assert DAILIES_ALL_EMOJIS[-2] == DAILIES_RACE_EMOJI
-    assert "10,000 🪙 or more" in claim.embed.description  # big-result notice
-    # The emoji legend sits at the bottom of the claim embed.
-    assert f"{DAILIES_CLAIM_EMOJI} claim dailies" in claim.embed.description
-    assert f"{DAILIES_FLIP_EMOJI} claim dailies, then coin-flip" in claim.embed.description
-    assert f"{DAILIES_SLOTS_EMOJI} claim dailies, then bet" in claim.embed.description
-    assert f"{DAILIES_RACE_EMOJI} claim dailies, then race the bot" in claim.embed.description
-    assert f"{DAILIES_TICKETS_EMOJI} buy today's lottery ticket" in claim.embed.description
+    assert [c.args[0] for c in claim.add_reaction.await_args_list] == list(DAILIES_ALL_EMOJIS)
+    assert DAILIES_ALL_EMOJIS == (DAILIES_CLAIM_EMOJI, DAILIES_SETTINGS_EMOJI)
+    body = claim.embed.description
+    assert "10,000 🪙 or more" in body  # big-result notice
+    assert f"{DAILIES_CLAIM_EMOJI} claim dailies" in body
+    assert f"{DAILIES_SETTINGS_EMOJI} change your dailies settings" in body
+    # The bets and the ticket moved under the finished scratchoffs.
+    assert not any(emoji in body for emoji in ("🎰", "🏇", "🎟️"))
     assert cfg["dailies_message_id"] == claim.id
     assert cfg["dailies_reset_day"] == TODAY
     assert len(channel.purge_calls) == 1
@@ -229,6 +256,7 @@ async def test_refresh_same_day_keeps_big_win_messages(db, monkeypatch):
     _state.guild_settings["42"] = {
         "dailies_channel": 500, "dailies_message_id": claim.id,
         "dailies_reset_day": TODAY, "dailies_keep_ids": [big_win.id],
+        "dailies_emojis": list(DAILIES_ALL_EMOJIS),
     }
 
     await refresh_dailies_channel(bot, 42)
@@ -272,8 +300,8 @@ async def test_reaction_claim_runs_daily_and_all_scratchoffs(db, monkeypatch):
     assert user["scratch_used"] == 3          # all dailies used at once
     assert user["daily_date"] == TODAY        # daily reward claimed
     assert user["balance"] >= DAILY_REWARD    # daily + any scratch payouts
-    # 1 daily-reward embed + 1 embed holding all 3 cards, both in the dailies channel.
-    titles = [m.embed.title for m in channel.sent if m.embed is not None]
+    # 1 daily-reward embed + 1 message holding all 3 cards, both in the dailies channel.
+    titles = _titles(channel)
     assert titles.count("🪙 Daily Reward") == 1
     assert titles.count(BASE_TITLE) == 1
     assert BONUS_TITLE not in titles
@@ -310,7 +338,7 @@ async def test_reaction_claim_big_win_registered_for_keeping(db, monkeypatch):
     await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
 
     cfg = _state.guild_settings["42"]
-    scratch_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == BASE_TITLE]
+    scratch_msgs = _card_msgs(channel)
     big_win = scratch_msgs[0]  # holds the rigged third card
     assert cfg["dailies_keep_ids"] == [big_win.id]
 
@@ -349,8 +377,7 @@ async def test_reaction_flip_gambles_whole_claim_and_keeps_big_results(db, monke
     _state.rigged_flips[1] = 1     # the follow-up flip wins
     cog = _make_cog(bot)
 
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_FLIP_EMOJI))
+    await _claim_then_press(cog, channel, member, guild, FLIP)
 
     user = _state.economy["users"]["1"]
     assert user["scratch_used"] == 3
@@ -358,7 +385,7 @@ async def test_reaction_flip_gambles_whole_claim_and_keeps_big_results(db, monke
     assert user["balance"] == (DAILY_REWARD + 10_000) * 2
     flip_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == "🪙 Heads!"]
     assert len(flip_msgs) == 1
-    scratch_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == BASE_TITLE]
+    scratch_msgs = _card_msgs(channel)
     assert _state.guild_settings["42"]["dailies_keep_ids"] == [
         scratch_msgs[0].id, flip_msgs[0].id,
     ]
@@ -375,8 +402,7 @@ async def test_reaction_slots_gambles_whole_claim_and_keeps_big_results(db, monk
     _state.rigged_slots[1] = "🍒"  # three cherries → 3x payout
     cog = _make_cog(bot)
 
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_SLOTS_EMOJI))
+    await _claim_then_press(cog, channel, member, guild, SLOTS)
 
     user = _state.economy["users"]["1"]
     assert user["scratch_used"] == 3
@@ -384,7 +410,7 @@ async def test_reaction_slots_gambles_whole_claim_and_keeps_big_results(db, monk
     assert user["balance"] == (DAILY_REWARD + 10_000) * 3
     slots_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == "🎰 Winner!"]
     assert len(slots_msgs) == 1
-    scratch_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == BASE_TITLE]
+    scratch_msgs = _card_msgs(channel)
     assert _state.guild_settings["42"]["dailies_keep_ids"] == [
         scratch_msgs[0].id, slots_msgs[0].id,
     ]
@@ -424,8 +450,7 @@ async def test_reaction_race_gambles_whole_claim_and_keeps_big_results(db, monke
     _script_race(monkeypatch, human=3, bot=1)
     cog = _make_cog(bot)
 
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_RACE_EMOJI))
+    await _claim_then_press(cog, channel, member, guild, RACE)
 
     user = _state.economy["users"]["1"]
     assert user["scratch_used"] == 3
@@ -439,7 +464,7 @@ async def test_reaction_race_gambles_whole_claim_and_keeps_big_results(db, monke
     assert f"🏆 **player** wins **{stake * 2:,} 🪙**!" in final["embed"].description
     assert final["embed"].description.splitlines()[-1].startswith("🏆 **player**")
     assert "view" not in final
-    scratch_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == BASE_TITLE]
+    scratch_msgs = _card_msgs(channel)
     assert _state.guild_settings["42"]["dailies_keep_ids"] == [
         scratch_msgs[0].id, race_msgs[0].id,
     ]
@@ -453,8 +478,7 @@ async def test_reaction_race_loss_forfeits_the_claim(db, monkeypatch):
     _script_race(monkeypatch, human=1, bot=3)
     cog = _make_cog(bot)
 
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_RACE_EMOJI))
+    await _claim_then_press(cog, channel, member, guild, RACE)
 
     assert _state.economy["users"]["1"]["balance"] == 0
     race_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == "🏇 Race Starting!"]
@@ -463,30 +487,30 @@ async def test_reaction_race_loss_forfeits_the_claim(db, monkeypatch):
 
 
 def _spy_race(monkeypatch):
-    """Wrap the dailies cog's play_bot_race binding, recording stake/exclude."""
-    import src.cogs.dailies_cog as _dailies_mod
-    real_race = _dailies_mod.play_bot_race
+    """Wrap the bet buttons' play_bot_race binding, recording stake/exclude."""
+    import src.gambling.scratch_view as _view_mod
+    real_race = _view_mod.play_bot_race
     seen = {}
 
     async def _wrapped(member, channel, guild, stake, bot_lane, record_exclude=0):
         seen["stake"], seen["exclude"] = stake, record_exclude
         return await real_race(member, channel, guild, stake, bot_lane, record_exclude=record_exclude)
 
-    monkeypatch.setattr("src.cogs.dailies_cog.play_bot_race", _wrapped)
+    monkeypatch.setattr("src.gambling.scratch_view.play_bot_race", _wrapped)
     return seen
 
 
 def _spy_flip(monkeypatch):
-    """Wrap the dailies cog's play_flip binding, recording stake/exclude."""
-    import src.cogs.dailies_cog as _dailies_mod
-    real_flip = _dailies_mod.play_flip
+    """Wrap the bet buttons' play_flip binding, recording stake/exclude."""
+    import src.gambling.scratch_view as _view_mod
+    real_flip = _view_mod.play_flip
     seen = {}
 
     async def _wrapped(member, channel, guild, stake, record_exclude=0):
         seen["stake"], seen["exclude"] = stake, record_exclude
         return await real_flip(member, channel, guild, stake, record_exclude=record_exclude)
 
-    monkeypatch.setattr("src.cogs.dailies_cog.play_flip", _wrapped)
+    monkeypatch.setattr("src.gambling.scratch_view.play_flip", _wrapped)
     return seen
 
 
@@ -504,8 +528,7 @@ async def test_reaction_flip_leaves_property_revenue_out_of_stake_by_default(db,
     seen = _spy_flip(monkeypatch)
     cog = _make_cog(bot)
 
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_FLIP_EMOJI))
+    await _claim_then_press(cog, channel, member, guild, FLIP)
 
     assert seen == {"stake": DAILY_REWARD, "exclude": 0}
     # Revenue banked untouched; only the daily reward was flipped (won 2x).
@@ -526,8 +549,7 @@ async def test_reaction_flip_includes_property_revenue_when_opted_in(db, monkeyp
     seen = _spy_flip(monkeypatch)
     cog = _make_cog(bot)
 
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_FLIP_EMOJI))
+    await _claim_then_press(cog, channel, member, guild, FLIP)
 
     assert seen == {"stake": DAILY_REWARD + rev, "exclude": rev}
     assert _state.economy["users"]["1"]["balance"] == (DAILY_REWARD + rev) * 2
@@ -549,8 +571,7 @@ async def test_reaction_race_property_revenue_follows_the_same_opt_in(db, monkey
     seen = _spy_race(monkeypatch)
     cog = _make_cog(bot)
 
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_RACE_EMOJI))
+    await _claim_then_press(cog, channel, member, guild, RACE)
 
     assert seen == {"stake": DAILY_REWARD + rev, "exclude": rev}
     assert _state.economy["users"]["1"]["balance"] == (DAILY_REWARD + rev) * 2
@@ -573,70 +594,38 @@ def _add_lottery_cog(bot, monkeypatch, today=TODAY):
 
 
 @pytest.mark.asyncio
-async def test_reaction_tickets_buys_daily_ticket_without_claiming(db, monkeypatch):
-    """🎟️ buys the once-a-day 1,000 🪙 ticket and nothing else — the daily
-    reward stays unclaimed and no scratchoffs are burned."""
+async def test_ticket_button_buys_the_daily_ticket_and_leaves_the_bet(db, monkeypatch):
     bot, guild, channel, member = await _claim_setup(monkeypatch)
+    _pin_no_natural_matches(monkeypatch)
     _state.guild_settings["42"]["lottery_channel"] = 600
     _state.economy["users"]["1"]["balance"] = 2_000
     _add_lottery_cog(bot, monkeypatch)
     cog = _make_cog(bot)
 
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_TICKETS_EMOJI))
+    done = await _claim_then_press(cog, channel, member, guild, TICKET)
 
-    user = _state.economy["users"]["1"]
-    assert user["daily_date"] is None                # daily reward untouched
-    assert user["scratch_used"] == 0                 # no scratchoffs burned
     assert _state.lottery_ticket_grants[(42, 1)]["daily_day"] == TODAY
-    # Only the ticket purchase moved money.
-    assert user["balance"] == 2_000 - DAILY_TICKET_PRICE
+    assert _state.economy["users"]["1"]["balance"] == 2_000 + DAILY_REWARD - DAILY_TICKET_PRICE
     lot = await _persistence.load_lottery(42)
     assert lot["players"]["1"] == 1
     # Pool share of the ticket price, +1,000 new-player bonus.
     assert lot["prize_pool"] == TICKET_POOL_SHARE + 1_000
-    titles = [m.embed.title for m in channel.sent if m.embed is not None]
-    assert "🎰 Daily Ticket Purchased" in titles
-    assert "🪙 Daily Reward" not in titles
-    assert BASE_TITLE not in titles
+    assert "🎰 Daily Ticket Purchased" in _titles(channel)
+    # The ticket button goes; the bets stay.
+    assert [cid.split(":")[0] for cid in button_ids(done.view)] == ["scratchbet"] * 3
+
+    # An old copy of the button reports the ticket it already bought.
+    await press(bot, _card_msgs(channel)[-1], member, guild, channel, TICKET)
+    assert "🎟️ Daily Ticket Already Bought" in _titles(channel)
+    assert (await _persistence.load_lottery(42))["players"]["1"] == 1
 
 
 @pytest.mark.asyncio
-async def test_reaction_tickets_second_click_reports_already_bought(db, monkeypatch):
+async def test_no_ticket_button_without_a_lottery(db, monkeypatch):
     bot, guild, channel, member = await _claim_setup(monkeypatch)
-    _state.guild_settings["42"]["lottery_channel"] = 600
-    _state.economy["users"]["1"]["balance"] = 5_000
-    _add_lottery_cog(bot, monkeypatch)
     cog = _make_cog(bot)
-
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_TICKETS_EMOJI))
-    channel.sent.clear()
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_TICKETS_EMOJI))
-
-    titles = [m.embed.title for m in channel.sent if m.embed is not None]
-    assert "🎟️ Daily Ticket Already Bought" in titles
-    lot = await _persistence.load_lottery(42)
-    assert lot["players"]["1"] == 1  # unchanged
-    assert _state.economy["users"]["1"]["balance"] == 5_000 - DAILY_TICKET_PRICE
-
-
-@pytest.mark.asyncio
-async def test_reaction_tickets_without_lottery_channel_reports_disabled(db, monkeypatch):
-    bot, guild, channel, member = await _claim_setup(monkeypatch)
-    _state.economy["users"]["1"]["balance"] = 2_000
-    _add_lottery_cog(bot, monkeypatch)
-    cog = _make_cog(bot)
-
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_TICKETS_EMOJI))
-
-    titles = [m.embed.title for m in channel.sent if m.embed is not None]
-    assert "🎰 Lottery Disabled" in titles
-    # The daily gate must not be burned by a refused purchase.
-    assert _state.lottery_ticket_grants.get((42, 1), {}).get("daily_day") is None
-    assert _state.economy["users"]["1"]["balance"] == 2_000
+    await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
+    assert not any(cid.startswith(TICKET) for cid in button_ids(_card_msgs(channel)[-1].view))
 
 
 @pytest.mark.asyncio
@@ -648,14 +637,13 @@ async def test_reaction_flip_stakes_daily_reward_when_no_scratch_winnings(db, mo
     _state.rigged_flips[1] = 1             # the follow-up flip wins
     cog = _make_cog(bot)
 
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_FLIP_EMOJI))
+    await _claim_then_press(cog, channel, member, guild, FLIP)
 
     user = _state.economy["users"]["1"]
     assert user["scratch_used"] == 3
     # daily − daily flip stake + 2x flip payout
     assert user["balance"] == DAILY_REWARD * 2
-    titles = [m.embed.title for m in channel.sent if m.embed is not None]
+    titles = _titles(channel)
     assert "🪙 Heads!" in titles
     # Well under the 10k keep threshold — nothing pinned.
     assert "dailies_keep_ids" not in _state.guild_settings["42"]
@@ -670,33 +658,64 @@ async def test_reaction_slots_stakes_daily_reward_when_no_scratch_winnings(db, m
     _state.rigged_slots[1] = "🍒"          # three cherries → 3x payout
     cog = _make_cog(bot)
 
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_SLOTS_EMOJI))
+    await _claim_then_press(cog, channel, member, guild, SLOTS)
 
     user = _state.economy["users"]["1"]
     assert user["scratch_used"] == 3
     # daily − daily slots stake + 3x slots payout
     assert user["balance"] == DAILY_REWARD * 3
-    titles = [m.embed.title for m in channel.sent if m.embed is not None]
+    titles = _titles(channel)
     assert "🎰 Winner!" in titles
 
 
 @pytest.mark.asyncio
-async def test_reaction_gamble_skipped_on_second_click(db, monkeypatch):
-    """A second 🪙 click claims nothing — daily already taken, scratchoffs
-    spent — so there is no stake and no flip."""
+async def test_bet_is_one_per_claim(db, monkeypatch):
+    """Pressing an old copy of the bet after it was made bets nothing, and
+    the message stops offering it."""
     bot, guild, channel, member = await _claim_setup(monkeypatch)
-    _pin_no_natural_matches(monkeypatch)   # all three cards miss
+    _pin_no_natural_matches(monkeypatch)
+    _state.rigged_flips[1] = 1
+    cog = _make_cog(bot)
+    first = await _claim_then_press(cog, channel, member, guild, FLIP)
+    assert not any(cid.startswith("scratchbet:") for cid in button_ids(first.view))
+    balance = _state.economy["users"]["1"]["balance"]
+    channel_sent = len(channel.sent)
+
+    again = await press(bot, _card_msgs(channel)[-1], member, guild, channel, FLIP)
+
+    assert "already made" in again.told
+    assert _state.economy["users"]["1"]["balance"] == balance
+    assert len(channel.sent) == channel_sent
+
+
+@pytest.mark.asyncio
+async def test_claim_after_the_scratchoffs_were_used_can_still_be_bet(db, monkeypatch):
+    """!scratches before the 🗓️ claim: the claim reposts the results so its
+    reward gets bet buttons too."""
+    from src.gambling.scratchoff import play_scratchoffs
+    bot, guild, channel, member = await _claim_setup(monkeypatch)
+    _pin_no_natural_matches(monkeypatch)
+    cog = _make_cog(bot)
+    await play_scratchoffs(bot, member, channel, guild)
+    assert not any(cid.startswith(FLIP) for cid in button_ids(_card_msgs(channel)[-1].view))
+
+    await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
+
+    assert f"{FLIP}:{DAILY_REWARD}" in button_ids(_card_msgs(channel)[-1].view)
+
+
+@pytest.mark.asyncio
+async def test_claim_without_gambling_plays_no_scratchoffs(db, monkeypatch):
+    bot, guild, channel, member = await _claim_setup(monkeypatch)
+    _state.guild_settings["42"]["features"] = {"gambling": False}
     cog = _make_cog(bot)
 
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_FLIP_EMOJI))
-    channel.sent.clear()
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_FLIP_EMOJI))
+    await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
+    await cog.on_raw_reaction_add(_payload(message_id=777, member=member, emoji=DAILIES_SETTINGS_EMOJI))
 
-    titles = [m.embed.title for m in channel.sent if m.embed is not None]
-    assert not any(t.startswith("🪙 Heads") or t.startswith("🪙 Tails") for t in titles)
+    assert not _card_msgs(channel)
+    assert "🪙 Daily Reward" in _titles(channel)
+    assert not any("Settings" in t for t in _titles(channel))
 
 
 @pytest.mark.asyncio
@@ -710,7 +729,7 @@ async def test_reaction_claim_second_click_hits_daily_limit(db, monkeypatch):
 
     user = _state.economy["users"]["1"]
     assert user["scratch_used"] == 3  # unchanged — cap enforced
-    titles = [m.embed.title for m in channel.sent if m.embed is not None]
+    titles = _titles(channel)
     assert "🎰 Daily Limit" in titles
     assert BASE_TITLE not in titles
 
@@ -722,8 +741,9 @@ async def test_reaction_ignored_for_wrong_message_emoji_and_bot(db, monkeypatch)
 
     # Wrong message id.
     await cog.on_raw_reaction_add(_payload(message_id=778, member=member))
-    # Wrong emoji.
-    await cog.on_raw_reaction_add(_payload(message_id=777, emoji="👍", member=member))
+    # Wrong emoji, including the bets a claim embed used to carry.
+    for emoji in ("👍", "🪙", "🎰", "🏇", "🎟️"):
+        await cog.on_raw_reaction_add(_payload(message_id=777, emoji=emoji, member=member))
     # The bot's own seed reaction.
     await cog.on_raw_reaction_add(_payload(uid=bot.user.id, message_id=777))
 
@@ -904,22 +924,6 @@ async def test_reaction_claim_counts_toward_daily_streak(db, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_reaction_ticket_click_counts_toward_daily_streak(db, monkeypatch):
-    """🎟️ skips the claim but is still a dailies click, so it keeps the streak."""
-    bot, guild, channel, member = await _claim_setup(monkeypatch)
-    _state.guild_settings["42"]["lottery_channel"] = 600
-    _state.economy["users"]["1"]["balance"] = 2_000
-    _add_lottery_cog(bot, monkeypatch)
-    cog = _make_cog(bot)
-
-    await cog.on_raw_reaction_add(
-        _payload(message_id=777, member=member, emoji=DAILIES_TICKETS_EMOJI))
-
-    assert _state.command_streak["1"] == {"date": TODAY, "count": 1}
-    assert _state.economy["users"]["1"]["daily_date"] is None   # still no claim
-
-
-@pytest.mark.asyncio
 async def test_reaction_first_click_of_the_day_sets_the_streak_record(db, monkeypatch):
     bot, guild, channel, member = await _claim_setup(monkeypatch)
     _state.command_streak["1"] = {"date": "2026-05-01", "count": 7}
@@ -930,7 +934,7 @@ async def test_reaction_first_click_of_the_day_sets_the_streak_record(db, monkey
     rec = (await _persistence.load_records(42))["command_streak"]
     assert rec["value"] == 8
     assert rec["holder_id"] == 1
-    titles = [m.embed.title for m in channel.sent if m.embed is not None]
+    titles = _titles(channel)
     assert "🏆 New Record!" in titles
 
 
@@ -938,10 +942,10 @@ async def test_reaction_first_click_of_the_day_sets_the_streak_record(db, monkey
 
 @pytest.mark.asyncio
 async def test_refresh_records_claim_id_before_seeding_reactions(db, monkeypatch):
-    """Players click 🪙 the moment it appears, a second before 🎟️ lands.
+    """Players click 🗓️ the moment it appears, before ⚙️ lands.
     on_raw_reaction_add keys on dailies_message_id, so it must already be
     set when the first add_reaction goes out — it used to be recorded only
-    after all five had landed, and the early click was ignored."""
+    after they had all landed, and the early click was ignored."""
     _pin_today(monkeypatch)
     _state.guild_settings["42"] = {"dailies_channel": 500}
     channel = FakeDailiesChannel(500)
@@ -986,3 +990,58 @@ async def test_refresh_leaves_day_unstamped_when_seeding_fails(db, monkeypatch):
     cfg = _state.guild_settings["42"]
     assert cfg["dailies_message_id"] == channel.sent[0].id
     assert cfg.get("dailies_reset_day") != TODAY
+
+
+# ── updating today's embed, and ⚙️ ───────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_refresh_updates_an_embed_with_outdated_reactions(db, monkeypatch):
+    """An update that changes the reactions fixes today's embed in place, so
+    the day's kept results survive; the next sweep leaves it alone."""
+    _pin_today(monkeypatch)
+    channel = FakeDailiesChannel(500)
+    bot = _StubBot(channel=channel)
+    claim = await channel.send(embed=SimpleNamespace(title=DAILIES_TITLE))
+    big_win = await channel.send(embed=SimpleNamespace(title="🪙 Heads!"))
+    channel.sent.clear()
+    _state.guild_settings["42"] = {
+        "dailies_channel": 500, "dailies_message_id": claim.id,
+        "dailies_reset_day": TODAY, "dailies_keep_ids": [big_win.id],
+    }
+
+    await refresh_dailies_channel(bot, 42)
+    await refresh_dailies_channel(bot, 42)
+
+    assert channel.sent == []
+    assert set(channel.messages) == {claim.id, big_win.id}
+    claim.clear_reactions.assert_awaited_once()
+    assert DAILIES_SETTINGS_EMOJI in claim.edit.await_args.kwargs["embed"].description
+    assert [c.args[0] for c in claim.add_reaction.await_args_list] == list(DAILIES_ALL_EMOJIS)
+
+
+@pytest.mark.asyncio
+async def test_gear_opens_settings_without_claiming(db, monkeypatch):
+    bot, guild, channel, member = await _claim_setup(monkeypatch)
+    claim = SimpleNamespace(id=777, remove_reaction=AsyncMock())
+    channel.messages[777] = claim
+    cog = _make_cog(bot)
+
+    await cog.on_raw_reaction_add(_payload(message_id=777, member=member, emoji=DAILIES_SETTINGS_EMOJI))
+
+    user = _state.economy["users"]["1"]
+    assert user["daily_date"] is None and user["scratch_used"] == 0
+    panel = channel.sent[-1]
+    assert "Dailies Settings" in panel.embed.title
+    select = panel.view.children[0]
+    assert [o.value for o in select.options] == ["daily instant|off", "daily property|on"]
+    # Taken back off, so clicking it again opens the panel again.
+    claim.remove_reaction.assert_awaited_once_with(DAILIES_SETTINGS_EMOJI, member)
+
+
+@pytest.mark.asyncio
+async def test_gear_ignored_for_blocklisted_user(db, monkeypatch):
+    bot, guild, channel, member = await _claim_setup(monkeypatch)
+    _state.blocklist[(42, 1)] = {"reason": None, "banned_by": 2, "banned_at": None}
+    cog = _make_cog(bot)
+    await cog.on_raw_reaction_add(_payload(message_id=777, member=member, emoji=DAILIES_SETTINGS_EMOJI))
+    assert channel.sent == []

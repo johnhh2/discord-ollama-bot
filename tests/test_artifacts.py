@@ -480,7 +480,7 @@ async def test_dismissed_dropdown_changes_nothing(db):
 
 async def test_scratchoff_cap_with_artifact():
     from src.artifacts import scratchoff_daily_cap
-    from src.gambling.scratchoff import scratchoff_attempts_remaining
+    from src.gambling.scratch_day import scratchoff_attempts_remaining
 
     uid = 8003
     assert scratchoff_daily_cap(uid) == 3

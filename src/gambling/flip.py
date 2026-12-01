@@ -46,7 +46,7 @@ async def play_flip(author, channel, guild, amount: int, n: int = 1, side: str =
     """Charge amount×n and flip n coins on `side` (the player's default when
     None), announcing in `channel`.
 
-    Takes no commands.Context, so the dailies-channel reaction claim can flip
+    Takes no commands.Context, so the bet buttons under scratchoffs can flip
     a player's claim (daily reward + scratchoff winnings). Inputs are assumed
     validated (amount >= 1, n >= 1, side in heads/tails).
 

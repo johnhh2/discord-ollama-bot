@@ -1,10 +1,9 @@
 """Dailies channel: a self-cleaning channel with a single 'Claim your dailies'
-embed. Reacting to the embed immediately runs the player's dailies (daily
-coin reward + all remaining scratchoffs) right there in the channel:
-🗓️ just claims; 🪙 also coin-flips the claim (daily reward + scratchoff
-winnings); 🎰 also bets it on slots; 🏇 also races the bot for it (a coin
-flip with a track). 🎟️ is the exception: it only buys the player's
-once-a-day lottery ticket for this server, without claiming anything.
+embed. Reacting 🗓️ runs the player's dailies (daily coin reward + all
+remaining scratchoffs) right there in the channel. Once the scratchoffs are
+revealed, their last message offers the flip, slots, race and lottery
+buttons (src/gambling/scratch_view.py). Reacting ⚙️ opens the player's own
+dailies settings (src/dailies_settings.py).
 
 Configured per-guild with `!settings channel dailies #channel` — the channel id,
 claim-message id, and last-reset day all live in the guild_settings JSON blob
@@ -14,9 +13,10 @@ Cleanliness rules:
 - On boot (and whenever the setting is applied) the channel is purged of
   everything except the claim embed.
 - Any other message posted in the channel — user chatter, command invocations,
-  claim results, this bot's own sends — is deleted after 5 minutes. Exception:
-  scratchoff/flip/slots/race results where 10k+ was won or lost (tracked in
-  cfg["dailies_keep_ids"] via src/dailies.py) stay up until the reset.
+  claim results, this bot's own sends — is deleted after 5 minutes. Exceptions
+  (tracked in cfg["dailies_keep_ids"] via src/dailies.py): scratchoff/flip/
+  slots/race results where 10k+ was won or lost stay up until the reset, and
+  unscratched scratchoffs until 5 minutes after they're finished.
 - At the 5am CT daily reset the claim embed is reposted, which clears all
   claim reactions so players can click again. The repost doubles as a purge
   and drops the kept big wins along with everything else.
@@ -33,32 +33,21 @@ from src.persistence import save_guild_settings
 from src.guild_config import get_guild_cfg
 from src.features import feature_enabled
 from src.gambling.scratchoff import play_scratchoffs
-from src.gambling.flip import play_flip
-from src.gambling.slots import play_slots
-from src.games.race import play_bot_race
-from src.config import SLOT_MIN_BET
-from src.dailies import DAILIES_KEEP_MIN
-from src.cogs.lottery_cog import DAILY_TICKET_PRICE
+from src.dailies import DAILIES_KEEP_MIN, DAILIES_MESSAGE_TTL
+from src.dailies_settings import open_daily_settings
+from src.economy import _ensure_user
 from src.events import _auto_daily
+from src.permissions import is_silenced
 from src.streaks import bump_streak
 from src.reactions import seed_reactions
 from src import state
 
 
-DAILIES_CLAIM_EMOJI = "🗓️"   # :calendar_spiral: — claim dailies
-DAILIES_FLIP_EMOJI = "🪙"    # :coin: — claim, then coin-flip the whole claim
-DAILIES_SLOTS_EMOJI = "🎰"   # :slot_machine: — claim, then bet the whole claim on slots
-DAILIES_RACE_EMOJI = "🏇"    # :horse_racing: — claim, then race the bot for the whole claim
-DAILIES_TICKETS_EMOJI = "🎟️"  # :tickets: — only buy today's lottery ticket
-# Tuple order is the order reactions are added to (and shown on) the claim
-# embed — 🏇 sits right before 🎟️, which stays last.
-DAILIES_ALL_EMOJIS = (
-    DAILIES_CLAIM_EMOJI, DAILIES_FLIP_EMOJI, DAILIES_SLOTS_EMOJI,
-    DAILIES_RACE_EMOJI, DAILIES_TICKETS_EMOJI,
-)
+DAILIES_CLAIM_EMOJI = "🗓️"     # :calendar_spiral: — claim dailies
+DAILIES_SETTINGS_EMOJI = "⚙️"  # :gear: — open the player's dailies settings
+# Tuple order is the order reactions are added to (and shown on) the embed.
+DAILIES_ALL_EMOJIS = (DAILIES_CLAIM_EMOJI, DAILIES_SETTINGS_EMOJI)
 DAILIES_TITLE = "🗓️ Claim your dailies"
-# How long non-claim messages (results, user chatter) survive in the channel.
-DAILIES_MESSAGE_TTL = 300.0
 
 
 async def _delete_unless_kept(message: discord.Message, delay: float):
@@ -85,33 +74,42 @@ async def _delete_unless_kept(message: discord.Message, delay: float):
 
 
 def _dailies_emojis(guild_id: int) -> tuple:
-    """The buttons a guild's claim embed gets: everything, or just 🗓️ where
-    gambling is off (scratchoffs are gambling, so the claim is the daily
-    reward alone there)."""
+    """The reactions a guild's claim embed gets: everything, or just 🗓️ where
+    gambling is off (every setting is about scratchoffs and the bet)."""
     return DAILIES_ALL_EMOJIS if feature_enabled(guild_id, "gambling") else (DAILIES_CLAIM_EMOJI,)
 
 
 def _dailies_body(guild_id: int) -> str:
     gambling = feature_enabled(guild_id, "gambling")
-    what = "claim your daily reward and instantly use all of your daily scratchoffs" if gambling else "claim your daily reward"
+    what = "claim your daily reward and play all of your daily scratchoffs" if gambling else "claim your daily reward"
     lines = [
         f"React below to {what}.\n\n"
         "Results (and any other messages here) are cleared after 5 minutes — "
         f"except results where {DAILIES_KEEP_MIN:,} 🪙 or more was won or "
-        "lost, which are kept until the dailies reset.\n"
-        f"Dailies reset <t:{next_daily_reset_ts()}:R>.\n\n"
+        "lost, which are kept until the dailies reset"
+        + (", and scratchoffs you haven't finished.\n" if gambling else ".\n")
+        + f"Dailies reset <t:{next_daily_reset_ts()}:R>.\n\n"
         f"{DAILIES_CLAIM_EMOJI} claim dailies"
     ]
     if gambling:
         lines += [
-            f"{DAILIES_FLIP_EMOJI} claim dailies, then coin-flip the daily reward + all scratchoff winnings",
-            f"{DAILIES_SLOTS_EMOJI} claim dailies, then bet the daily reward + all scratchoff winnings on slots",
-            f"{DAILIES_RACE_EMOJI} claim dailies, then race the bot for the daily reward + all scratchoff winnings (a win doubles it)",
-            f"{DAILIES_TICKETS_EMOJI} buy today's lottery ticket — {DAILY_TICKET_PRICE:,} 🪙, 1 per day\n",
-            "Property revenue banks with your claim but isn't gambled — "
-            "`!daily property` opts it into the 🪙/🎰/🏇 stake.",
+            f"{DAILIES_SETTINGS_EMOJI} change your dailies settings\n",
+            "Once your scratchoffs are revealed, the buttons below them let you bet the daily "
+            "reward + scratchoff winnings or buy today's lottery ticket.",
         ]
     return "\n".join(lines)
+
+
+async def _update_claim_reactions(claim_msg, guild_id: int) -> bool:
+    """Bring a claim embed kept from earlier today up to date after its
+    reactions changed (an update, or gambling switched on or off)."""
+    try:
+        await claim_msg.edit(embed=emb(DAILIES_TITLE, _dailies_body(guild_id), C_GOLD))
+        await claim_msg.clear_reactions()
+    except discord.HTTPException:
+        # Old reactions may stay, but on_raw_reaction_add ignores them.
+        logging.warning("[dailies] guild=%s couldn't update the claim embed", guild_id)
+    return await seed_reactions(claim_msg, _dailies_emojis(guild_id), what=f"dailies guild={guild_id}")
 
 
 async def refresh_dailies_channel(bot, guild_id: int):
@@ -165,13 +163,17 @@ async def refresh_dailies_channel(bot, guild_id: int):
             logging.warning("[dailies] guild=%s failed to post claim embed", guild_id)
             return
         # Record the id before seeding: on_raw_reaction_add keys on it, and
-        # players click 🪙 the moment it appears — a second before 🎟️ lands.
+        # players click 🗓️ the moment it appears, before ⚙️ lands.
         # A seeding failure leaves the day unstamped, so the next minute tick
         # reposts; clicks on the half-seeded embed still work.
         cfg["dailies_message_id"] = claim_msg.id
         if not await seed_reactions(claim_msg, _dailies_emojis(guild_id), what=f"dailies guild={guild_id}"):
             return
+    elif cfg.get("dailies_emojis") != list(_dailies_emojis(guild_id)):
+        if not await _update_claim_reactions(claim_msg, guild_id):
+            return
 
+    cfg["dailies_emojis"] = list(_dailies_emojis(guild_id))
     cfg["dailies_reset_day"] = today
     await save_guild_settings()
 
@@ -249,16 +251,9 @@ class DailiesCog(commands.Cog):
             return
         if not feature_enabled(payload.guild_id, "economy"):
             return
-        if not feature_enabled(payload.guild_id, "gambling"):
-            # The embed only offers 🗓️ there; a hand-added 🪙/🎰/🏇 is a plain
-            # claim, and 🎟️ buys nothing.
-            if emoji == DAILIES_TICKETS_EMOJI:
-                return
-            emoji = DAILIES_CLAIM_EMOJI
-        # Mirror the on_message blocklist silence for banned users.
-        if payload.user_id in state.global_blocklist:
+        if emoji not in _dailies_emojis(payload.guild_id):
             return
-        if (payload.guild_id, payload.user_id) in state.blocklist:
+        if is_silenced(payload.user_id, payload.guild_id):
             return
         guild = self.bot.get_guild(payload.guild_id)
         if guild is None:
@@ -270,54 +265,35 @@ class DailiesCog(commands.Cog):
             channel = self.bot.get_channel(payload.channel_id) or await self.bot.fetch_channel(payload.channel_id)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             return
+        if emoji == DAILIES_SETTINGS_EMOJI:
+            try:
+                # Taken back off so the next click opens the panel again.
+                claim_msg = await channel.fetch_message(payload.message_id)
+                await claim_msg.remove_reaction(emoji, member)
+            except discord.HTTPException:
+                pass
+            await _ensure_user(member.id)
+            await open_daily_settings(self.bot, member, channel)
+            return
         # A dailies click counts toward the daily streak exactly like a
         # command would (no-op after the day's first). Counted before the
         # run so a Discord hiccup mid-dailies can't cost the user the day.
         await bump_streak(member.id, member.display_name, guild.id, channel, _ct_today())
-        await self._run_dailies(member, channel, guild, gamble=emoji)
+        await self._run_dailies(member, channel, guild)
 
-    async def _run_dailies(self, member, channel, guild, gamble: str | None = None):
-        """Run all of the member's dailies in `channel`, then optionally bet
-        everything the claim paid out — the daily reward plus the scratchoff
-        winnings (🪙 → coin flip, 🎰 → slots, 🏇 → a race against the bot).
-        🎟️ instead skips the dailies entirely and just buys the day's lottery
-        ticket.
+    async def _run_dailies(self, member, channel, guild):
+        """Run all of the member's dailies in `channel`.
 
         Extension point for future daily claims: every step is idempotent per
-        gameplay-day (each has its own daily gate), so a second click reports
-        the daily limit and pays out nothing — which skips the gamble too.
+        gameplay-day (each has its own daily gate), so a second click pays
+        nothing. It reports the daily limit, or reposts unscratched cards.
         Result messages need no explicit cleanup; on_message below schedules
         deletion for everything posted in the dailies channel.
         """
-        if gamble == DAILIES_TICKETS_EMOJI:
-            # Deliberately claims no daily reward and burns no scratchoffs —
-            # 🎟️ buys the ticket and nothing else.
-            lottery_cog = self.bot.get_cog("LotteryCog")
-            if lottery_cog is not None:
-                await lottery_cog.buy_daily_ticket(member, channel, guild, silent=True)
-            return
+        # reserve_claim: auto-repair leaves the claimed coins for the bet.
         claimed, prop_rev = await _auto_daily(member, channel, reserve_claim=True)
-        winnings = await play_scratchoffs(self.bot, member, channel, guild)
-        # Property revenue banks with the claim but joins the stake only for
-        # users who opted in with `!daily property`. When staked, it's still
-        # excluded from the flip/slots record math — auto-staked property
-        # income mustn't hand property owners the gambling records.
-        user_data = state.economy["users"].get(str(member.id), {})
-        if user_data.get("daily_gamble_property", False):
-            stake, record_exclude = claimed + winnings, prop_rev
-        else:
-            stake, record_exclude = claimed - prop_rev + winnings, 0
-        if not stake:
-            return
-        if gamble == DAILIES_FLIP_EMOJI:
-            await play_flip(member, channel, guild, stake, record_exclude=record_exclude)
-        elif gamble == DAILIES_SLOTS_EMOJI and stake >= SLOT_MIN_BET:
-            await play_slots(member, channel, guild, stake, record_exclude=record_exclude)
-        elif gamble == DAILIES_RACE_EMOJI:
-            # The bot's lane is its guild member (nickname) when cached, else
-            # the client user — play_bot_race reads only .id / .display_name.
-            bot_lane = getattr(guild, "me", None) or self.bot.user
-            await play_bot_race(member, channel, guild, stake, bot_lane, record_exclude=record_exclude)
+        if feature_enabled(guild.id, "gambling"):
+            await play_scratchoffs(self.bot, member, channel, guild, claimed=claimed, prop_rev=prop_rev)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
