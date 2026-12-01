@@ -45,6 +45,13 @@ PYSEC-2026-4340
 PYSEC-2026-4341
 PYSEC-2026-4342
 PYSEC-2026-4343
+PYSEC-2026-4363
+CVE-2026-112902
+GHSA-xvh5-g6gv-559v
+CVE-2026-128066
+GHSA-wqgw-9xfh-qf2g
+CVE-2026-128067
+GHSA-xcvg-w56q-r89m
 #
 # dnspython 2.8.0: pointer-chain CPU exhaustion in dns.name.from_wire_parser
 # (fixed in 2.9.0, Python 3.11+ again). Reached only by mcstatus resolving
@@ -52,3 +59,9 @@ PYSEC-2026-4343
 # user sends. Drop with the Python bump.
 CVE-2026-114605
 GHSA-45c3-73f7-pv4m
+#
+# dnspython 2.8.0: memory and CPU exhaustion parsing WKS records from
+# zone-file text (fixed in 2.9.2, Python 3.11+). Nothing here parses
+# zone-file text. Drop with the Python bump.
+CVE-2026-128089
+GHSA-vvf4-9x63-8xvv

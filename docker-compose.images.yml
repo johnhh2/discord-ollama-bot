@@ -1,0 +1,15 @@
+# Runs the published images instead of building from source. Add it after
+# docker-compose.yml: in Portainer, as the stack's additional compose path;
+# locally, `docker compose -f docker-compose.yml -f docker-compose.images.yml up -d`.
+# Without this file, docker-compose.yml builds as usual.
+services:
+  bot:
+    build: !reset null
+    image: ghcr.io/johnhh2/discord-ollama-bot:${IMAGE_TAG:-latest}
+    # :latest moves with each release, so a cached copy may be stale.
+    pull_policy: always
+
+  mcp:
+    build: !reset null
+    image: ghcr.io/johnhh2/discord-ollama-bot-mcp:${IMAGE_TAG:-latest}
+    pull_policy: always

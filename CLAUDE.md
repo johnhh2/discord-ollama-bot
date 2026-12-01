@@ -50,6 +50,7 @@ Environment variables (all optional except `DISCORD_TOKEN`):
 | `WYOMING_TTS_VOICE` | _(server default)_ | One of the TTS server's voices |
 | `YTDLP_PATH` | `yt-dlp` | yt-dlp binary; the image sets `/opt/ytdlp/yt-dlp`, the self-updating copy |
 | `YTDLP_TMPDIR` | _(process temp)_ | Where standalone yt-dlp unpacks; the image sets `/run/ytdlp` (exec tmpfs, since `/tmp` is noexec) |
+| `IMAGE_TAG` | `latest` | `docker-compose.images.yml` only: image tag to run (`v1.2.0`, `sha-abc1234`); pins or rolls back |
 | `COMPOSE_PROFILES` | _(unset)_ | `mcp` starts the read-only MCP sidecar |
 | `MCP_BEARER_TOKEN` | — | Sidecar: pre-shared token, 32+ chars or it refuses to start |
 | `MCP_ALLOWED_HOSTS` | `MCP_BIND_IP:MCP_PORT` | Sidecar: allowed `Host` values (bare name gets `MCP_PORT`); others get 421 |
@@ -97,6 +98,16 @@ CI (GitHub and Gitea Actions, `.github/workflows/`) runs these; run them locally
 - `pytest -q`
 
 An advisory whose only fix needs Python 3.11+ (pillow 13, dnspython 2.9) goes in `.pip-audit-ignore` with its reason and every alias, and in `.trivyignore` under Trivy's id. Never drop `--strict`. Clear both files when the runtime moves past 3.10.
+
+## Publishing images
+
+CI's `publish` job pushes both images to GHCR as `sha-<commit>` on every green push to `main`. A `v*` tag also runs `release`, which adds the version and `:latest` tags and moves the `deploy` branch that Portainer polls.
+
+- **Keep `build:` in `docker-compose.yml`.** Building from source must keep working; `docker-compose.images.yml` is the opt-in switch to images. A new service built here needs an entry in it and a push in CI.
+- **Publish the scanned image, never a rebuild.** A rebuild can pull different packages than Trivy checked.
+- **`deploy` moves last, and only CI moves it.** Portainer redeploys when it changes, so the images must already be there. Roll back with `IMAGE_TAG`, which doesn't undo migrations.
+- **Only GitHub publishes.** Gitea runs the same workflow, so those jobs and steps check `github.server_url`.
+- **Never build native code with `-march=native`.** The CI runner's CPU isn't the host's.
 
 ## Comments: concise, and only for the non-obvious
 

@@ -6,6 +6,9 @@ RUN pip install --no-cache-dir --require-hashes --prefix=/install -r requirement
 # ── lc0 build stage ──────────────────────────────────────────────────────────
 # lc0 has no Debian package and no published Linux binaries, so build it
 # from source: OpenBLAS CPU backend (no GPU/CUDA), pinned to a tag.
+# Its release build hard-codes -march=native, which would tie the binary to
+# the build machine's CPU (a CI runner, for published images) and crash on an
+# older one. The greps fail the build if a version bump moves that flag.
 FROM python:3.10-slim@sha256:cdbf8193cee2e31639ea8ea85ffdd8fa5cce98ee9abfde96ea5f329490048831 AS lc0-builder
 ARG LC0_VERSION=v0.31.2
 RUN apt-get update \
@@ -16,6 +19,10 @@ RUN apt-get update \
  && git clone --branch ${LC0_VERSION} --depth 1 --recurse-submodules \
       https://github.com/LeelaChessZero/lc0.git /tmp/lc0 \
  && cd /tmp/lc0 \
+ && march=$([ "$(dpkg --print-architecture)" = amd64 ] && echo x86-64-v2 || echo armv8-a) \
+ && sed -i "s/-march=native/-march=${march}/" meson.build \
+ && grep -q -- "-march=${march}" meson.build \
+ && ! grep -q -- "-march=native" meson.build \
  && INSTALL_PREFIX=/usr/local ./build.sh \
  && rm -rf /tmp/lc0
 

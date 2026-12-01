@@ -144,6 +144,31 @@ docker compose logs -f
 
 That's it — there is no manual schema step. The bot applies versioned, checksummed [SQL migrations](migrations/) at boot, so a fresh database is initialized automatically and upgrades ship with the code.
 
+### Running the published images
+
+The steps above build the bot from source. To run the images CI publishes instead, add the second Compose file (Docker Compose 2.24.4 or newer):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.images.yml up -d
+```
+
+`:latest` is the newest release, so there must be at least one. Set `IMAGE_TAG` (for example `v1.2.0` or `sha-abc1234`) to pin or roll back. Rolling back the image doesn't undo database migrations.
+
+**Auto-updating with Portainer.** On a stack deployed from this Git repository:
+
+1. Add `docker-compose.images.yml` as an additional compose path.
+2. Set the repository reference to `refs/heads/deploy`.
+3. Turn on GitOps updates with polling.
+
+If the GHCR packages are private, make them public or add a GHCR login under Portainer's registries. To go back to building from source, undo steps 1 and 2.
+
+**Releasing.** Push the commit to `main`, then tag it:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
 ### Running locally (without Docker)
 
 ```bash
@@ -197,11 +222,13 @@ The part of the README for people reading this as a portfolio piece.
 
 **Discord's own outages are a hiccup, not a bug.** Every reply and DM retries a 503 from Discord's edge on a short schedule ([src/discord_retry.py](src/discord_retry.py)); one that survives the retries logs a warning and asks the user to try again instead of filing a bug report against whatever command was replying.
 
-**Real production deploys.** Push to `main` → GitHub Actions builds and pushes to GHCR → a Portainer webhook on a Synology NAS pulls and restarts the stack.
+**Real production deploys.** Every push to `main` that passes CI publishes the exact images Trivy scanned to GHCR, tagged by commit. A `v*` tag makes them `:latest` and moves the `deploy` branch, which a Portainer stack can poll to pull and restart, so the server needs no inbound ports ([how to deploy from images](#running-the-published-images)).
 
 ```mermaid
 flowchart LR
-    C[git push] --> CI[GitHub Actions<br/>7 CI gates] --> R[(GHCR image)] --> W[Portainer webhook] --> N[Synology NAS<br/>stack restart]
+    C[push to main] --> CI[GitHub Actions<br/>7 CI gates] --> R[(GHCR images<br/>sha-commit)]
+    T[push v* tag] --> CI
+    R -->|v* tag only| L[version + latest tags] --> D[deploy branch moves] --> N[Portainer polls it<br/>pulls and restarts]
 ```
 
 ## Project structure
