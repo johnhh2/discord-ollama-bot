@@ -547,7 +547,7 @@ class EventsCog(commands.Cog):
                 msg = "Commands are not allowed in this channel."
             await _wrong_channel_reply(ctx, msg)
             return
-        # Bad/missing/extra arguments (e.g. `!scratch help` failing to convert
+        # Bad/missing/extra arguments (e.g. `!m help` failing to convert
         # "help" to int): BadArgument, MissingRequiredArgument and
         # TooManyArguments all subclass UserInputError. Show the command's usage
         # instead of filing a "⚠️ Command Error" report and re-raising.

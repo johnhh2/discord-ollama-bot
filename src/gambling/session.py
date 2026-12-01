@@ -61,14 +61,14 @@ log = logging.getLogger(__name__)
 # Root command names that work inside a gambling thread. Aliases resolve to
 # these through ctx.command.qualified_name, so `!bj` and `!scratch` pass.
 GAMBLING_THREAD_COMMANDS: frozenset[str] = frozenset({
-    "slots", "flip", "scratchoff", "scratches", "blackjack", "race", "stop",
+    "slots", "flip", "scratches", "blackjack", "race", "stop",
 })
 
 # The thread's first message lists these, in this order.
 GAMBLING_THREAD_COMMAND_LINES: tuple[str, ...] = (
     "`!slots <amount>` — 3-reel slot machine with progressive jackpot",
     "`!flip <amount>` — 50/50 coinflip",
-    "`!scratchoff` / `!scratches` — daily scratchoffs (3 a day)",
+    "`!scratches` — all of your daily scratchoffs at once",
     "`!blackjack <amount>` — Hit / Stand / Double Down",
     "`!race @user [@user …] [amount]` — race against others",
     "`!stop` — close the thread (owner or admin)",

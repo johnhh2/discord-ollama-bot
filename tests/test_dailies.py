@@ -27,6 +27,7 @@ from src.cogs.dailies_cog import (
 )
 from src.cogs.lottery_cog import LotteryCog, DAILY_TICKET_PRICE, TICKET_POOL_SHARE
 from src.cogs.settings_cog import SettingsCog
+from src.gambling.scratchoff import BASE_TITLE, BONUS_TITLE
 import src.persistence as _persistence
 
 from tests.fakes.discord import FakeCtx, FakeMember, FakeGuild
@@ -193,7 +194,7 @@ async def test_refresh_new_day_reposts_and_purges_old(db, monkeypatch):
     bot = _StubBot(channel=channel)
     old_claim = await channel.send(embed=SimpleNamespace(title=DAILIES_TITLE))
     stray = await channel.send(content="chatter from overnight")
-    big_win = await channel.send(embed=SimpleNamespace(title="🎫 Scratchoff"))
+    big_win = await channel.send(embed=SimpleNamespace(title=BASE_TITLE))
     channel.sent.clear()
     _state.guild_settings["42"] = {
         "dailies_channel": 500, "dailies_message_id": old_claim.id,
@@ -222,7 +223,7 @@ async def test_refresh_same_day_keeps_big_win_messages(db, monkeypatch):
     channel = FakeDailiesChannel(500)
     bot = _StubBot(channel=channel)
     claim = await channel.send(embed=SimpleNamespace(title=DAILIES_TITLE))
-    big_win = await channel.send(embed=SimpleNamespace(title="🎫 Scratchoff"))
+    big_win = await channel.send(embed=SimpleNamespace(title=BASE_TITLE))
     chatter = await channel.send(content="gg")
     channel.sent.clear()
     _state.guild_settings["42"] = {
@@ -271,10 +272,11 @@ async def test_reaction_claim_runs_daily_and_all_scratchoffs(db, monkeypatch):
     assert user["scratch_used"] == 3          # all dailies used at once
     assert user["daily_date"] == TODAY        # daily reward claimed
     assert user["balance"] >= DAILY_REWARD    # daily + any scratch payouts
-    # 1 daily-reward embed + 3 card embeds, all in the dailies channel.
+    # 1 daily-reward embed + 1 embed holding all 3 cards, both in the dailies channel.
     titles = [m.embed.title for m in channel.sent if m.embed is not None]
     assert titles.count("🪙 Daily Reward") == 1
-    assert titles.count("🎫 Scratchoff") == 3
+    assert titles.count(BASE_TITLE) == 1
+    assert BONUS_TITLE not in titles
 
 
 def _pin_no_natural_matches(monkeypatch):
@@ -308,13 +310,14 @@ async def test_reaction_claim_big_win_registered_for_keeping(db, monkeypatch):
     await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
 
     cfg = _state.guild_settings["42"]
-    scratch_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == "🎫 Scratchoff"]
-    big_win = scratch_msgs[2]  # the rigged third card
+    scratch_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == BASE_TITLE]
+    big_win = scratch_msgs[0]  # holds the rigged third card
     assert cfg["dailies_keep_ids"] == [big_win.id]
 
     # The sweeper skips the kept win but still deletes ordinary results.
     keep_probe = _sweeper_msg(big_win.id)
-    normal_probe = _sweeper_msg(scratch_msgs[0].id)
+    reward_msg = next(m for m in channel.sent if m.embed is not None and m.embed.title == "🪙 Daily Reward")
+    normal_probe = _sweeper_msg(reward_msg.id)
     await _delete_unless_kept(keep_probe, 0)
     await _delete_unless_kept(normal_probe, 0)
     keep_probe.delete.assert_not_awaited()
@@ -355,9 +358,9 @@ async def test_reaction_flip_gambles_whole_claim_and_keeps_big_results(db, monke
     assert user["balance"] == (DAILY_REWARD + 10_000) * 2
     flip_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == "🪙 Heads!"]
     assert len(flip_msgs) == 1
-    scratch_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == "🎫 Scratchoff"]
+    scratch_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == BASE_TITLE]
     assert _state.guild_settings["42"]["dailies_keep_ids"] == [
-        scratch_msgs[2].id, flip_msgs[0].id,
+        scratch_msgs[0].id, flip_msgs[0].id,
     ]
 
 
@@ -381,9 +384,9 @@ async def test_reaction_slots_gambles_whole_claim_and_keeps_big_results(db, monk
     assert user["balance"] == (DAILY_REWARD + 10_000) * 3
     slots_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == "🎰 Winner!"]
     assert len(slots_msgs) == 1
-    scratch_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == "🎫 Scratchoff"]
+    scratch_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == BASE_TITLE]
     assert _state.guild_settings["42"]["dailies_keep_ids"] == [
-        scratch_msgs[2].id, slots_msgs[0].id,
+        scratch_msgs[0].id, slots_msgs[0].id,
     ]
 
 
@@ -436,9 +439,9 @@ async def test_reaction_race_gambles_whole_claim_and_keeps_big_results(db, monke
     assert f"🏆 **player** wins **{stake * 2:,} 🪙**!" in final["embed"].description
     assert final["embed"].description.splitlines()[-1].startswith("🏆 **player**")
     assert "view" not in final
-    scratch_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == "🎫 Scratchoff"]
+    scratch_msgs = [m for m in channel.sent if m.embed is not None and m.embed.title == BASE_TITLE]
     assert _state.guild_settings["42"]["dailies_keep_ids"] == [
-        scratch_msgs[2].id, race_msgs[0].id,
+        scratch_msgs[0].id, race_msgs[0].id,
     ]
     assert _state.active_race_games == {}
 
@@ -595,7 +598,7 @@ async def test_reaction_tickets_buys_daily_ticket_without_claiming(db, monkeypat
     titles = [m.embed.title for m in channel.sent if m.embed is not None]
     assert "🎰 Daily Ticket Purchased" in titles
     assert "🪙 Daily Reward" not in titles
-    assert "🎫 Scratchoff" not in titles
+    assert BASE_TITLE not in titles
 
 
 @pytest.mark.asyncio
@@ -709,7 +712,7 @@ async def test_reaction_claim_second_click_hits_daily_limit(db, monkeypatch):
     assert user["scratch_used"] == 3  # unchanged — cap enforced
     titles = [m.embed.title for m in channel.sent if m.embed is not None]
     assert "🎰 Daily Limit" in titles
-    assert "🎫 Scratchoff" not in titles
+    assert BASE_TITLE not in titles
 
 
 @pytest.mark.asyncio

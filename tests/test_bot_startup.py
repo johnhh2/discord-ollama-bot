@@ -192,8 +192,8 @@ async def test_known_top_level_commands_are_registered(loaded_bot):
         "ai", "saved", "puzzle", "gambler-role",
         # Games
         "hangman", "ttt", "c4", "chess", "race", "blackjack",
-        # Gambling — `scratch` is an alias of `scratchoff`; canonical name here.
-        "slots", "flip", "scratchoff",
+        # Gambling — canonical name; see test_scratch_names_all_use_every_card.
+        "slots", "flip", "scratches",
         # Lottery / leveling
         "lottery", "lvl", "levels",
         # Idle RPG: the subcommands registered bare (idle_cog._TOP_ALIASES).
@@ -202,6 +202,16 @@ async def test_known_top_level_commands_are_registered(loaded_bot):
     actual = {cmd.name for cmd in loaded_bot.commands}
     missing = expected_subset - actual
     assert missing == set(), f"expected commands missing: {missing}"
+
+
+async def test_scratch_names_all_use_every_card(loaded_bot):
+    """There is no single-card command: every spelling is `!scratches`, and an
+    old `!scratch 1` still parses, its number ignored."""
+    cmd = loaded_bot.get_command("scratches")
+    for name in ("scratch", "scratchoff", "scratchoffs"):
+        assert loaded_bot.get_command(name) is cmd
+    assert cmd.signature == ""
+    assert cmd.ignore_extra
 
 
 async def test_shop_top_aliases_all_registered_at_top_level(loaded_bot):

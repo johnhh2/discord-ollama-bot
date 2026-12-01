@@ -518,7 +518,7 @@ Coverage: [tests/test_game_servers.py](tests/test_game_servers.py), monitor test
 
 ## Concurrency: per-user command races
 
-Asyncio yields only at `await`, so *check → await → mutate* lets two invocations both pass the check. This has caused repeated bugs (`!scratchoff`, `!daily`, `!bail`, `!shop insurance`, `!shop unoreverse`).
+Asyncio yields only at `await`, so *check → await → mutate* lets two invocations both pass the check. This has caused repeated bugs (`!scratches`, `!daily`, `!bail`, `!shop insurance`, `!shop unoreverse`).
 
 **Suspect a race** when a per-user/channel/guild gate on in-memory state (cap, cooldown, jail, active effect) is satisfied before an `await` (`add_balance`, `save_*`, `confirm_purchase`, `ctx.send`, `is_insured`, HTTP, `sleep`) and only mutated after it. Plain `deduct_balance` debits are atomic; the race lives in the gate, not the money.
 

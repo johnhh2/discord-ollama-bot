@@ -457,8 +457,7 @@ class UtilityCog(commands.Cog):
                     "`!flip <amount>` — 50/50 coinflip\n"
                     "`!race @Bot [amount]` — Race the bot: a coin flip with a track (a win doubles the bet)\n"
                     "`!slots <amount>` — 3-reel slot machine with progressive jackpot\n"
-                    "`!scratches` — Use all 3 daily scratchoffs at once\n"
-                    "`!scratchoff` — Single scratchoff (3 attempts/day)\n"
+                    "`!scratches` — Use all of your daily scratchoffs at once\n"
                     "`!blackjack <amount>` — Interactive blackjack (Hit / Stand / Double Down buttons, or type `hit` / `stand` / `double`)\n"
                     "`!session` — Open a gambling thread: only the commands above, `!race` and `!stop` work inside"
                 ),

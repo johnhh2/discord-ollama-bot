@@ -229,42 +229,40 @@ def _never_match(monkeypatch):
     monkeypatch.setattr("src.gambling.scratchoff.random.choices", _choices)
 
 
-async def _play(uid: int, channel, count: int, display_name="scratcher"):
+async def _play(uid: int, channel, display_name="scratcher"):
     return await play_scratchoffs(
         _StubBot(),
         FakeMember(uid=uid, display_name=display_name),
         channel,
         FakeGuild(gid=GID),
-        count=count,
     )
 
 
 async def test_scratchoff_day_record_combines_the_whole_day(db, monkeypatch):
-    """Three separate !scratchoff calls must record the same combined total
-    the batch path (!scratches / the dailies button) would produce."""
+    """A bonus card unlocked after the base ones were used adds to the same
+    day's total."""
     monkeypatch.setattr("src.gambling.scratchoff._ct_today", lambda: "2026-05-02")
     _always_match(monkeypatch)
 
     uid = 7100
     channel = FakeChannel(ch_id=100)
-    for _ in range(3):
-        await _play(uid, channel, 1)
+    await _play(uid, channel)
+    monkeypatch.setattr("src.gambling.scratchoff.scratchoff_daily_cap", lambda uid: 4)
+    await _play(uid, channel)
 
-    expected = 3 * FOUR_MATCH_PAYOUT
+    expected = 4 * FOUR_MATCH_PAYOUT
     assert _state.economy["users"][str(uid)]["scratch_won_today"] == expected
     rec = (await _persistence.load_records(GID))["scratchoff_day"]
     assert rec["value"] == expected
     assert rec["holder_id"] == uid
 
 
-async def test_scratchoff_day_batch_matches_the_one_at_a_time_total(db, monkeypatch):
-    """The !scratches / dailies-button path burns the whole allowance in one
-    call; it must land on the same number as three single plays."""
+async def test_scratchoff_day_record_is_announced_once_per_batch(db, monkeypatch):
     monkeypatch.setattr("src.gambling.scratchoff._ct_today", lambda: "2026-05-02")
     _always_match(monkeypatch)
 
     channel = FakeChannel(ch_id=100)
-    await _play(7200, channel, 3)
+    await _play(7200, channel)
 
     rec = (await _persistence.load_records(GID))["scratchoff_day"]
     assert rec["value"] == 3 * FOUR_MATCH_PAYOUT
@@ -278,13 +276,13 @@ async def test_scratchoff_day_resets_on_the_next_gameplay_day(db, monkeypatch):
     channel = FakeChannel(ch_id=100)
 
     monkeypatch.setattr("src.gambling.scratchoff._ct_today", lambda: "2026-05-02")
-    await _play(uid, channel, 3)
+    await _play(uid, channel)
     assert _state.economy["users"][str(uid)]["scratch_won_today"] == 3 * FOUR_MATCH_PAYOUT
 
     monkeypatch.setattr("src.gambling.scratchoff._ct_today", lambda: "2026-05-03")
-    await _play(uid, channel, 1)
+    await _play(uid, channel)
     # Day two starts from zero rather than inheriting day one's total.
-    assert _state.economy["users"][str(uid)]["scratch_won_today"] == FOUR_MATCH_PAYOUT
+    assert _state.economy["users"][str(uid)]["scratch_won_today"] == 3 * FOUR_MATCH_PAYOUT
     # ...and it didn't beat day one, so the record still reads day one's number.
     rec = (await _persistence.load_records(GID))["scratchoff_day"]
     assert rec["value"] == 3 * FOUR_MATCH_PAYOUT
@@ -294,7 +292,7 @@ async def test_losing_scratchoff_day_sets_no_record(db, monkeypatch):
     monkeypatch.setattr("src.gambling.scratchoff._ct_today", lambda: "2026-05-02")
     _never_match(monkeypatch)
 
-    await _play(7102, FakeChannel(ch_id=100), 3)
+    await _play(7102, FakeChannel(ch_id=100))
 
     assert _state.economy["users"]["7102"]["scratch_won_today"] == 0
     assert "scratchoff_day" not in await _persistence.load_records(GID)
@@ -306,7 +304,7 @@ async def test_scratch_won_today_persists_to_the_db(db, monkeypatch):
     monkeypatch.setattr("src.gambling.scratchoff._ct_today", lambda: "2026-05-02")
     _always_match(monkeypatch)
     uid = 7103
-    await _play(uid, FakeChannel(ch_id=100), 2)
+    await _play(uid, FakeChannel(ch_id=100))
 
     pool = await _persistence.get_pool()
     async with pool.acquire() as conn:
@@ -315,7 +313,7 @@ async def test_scratch_won_today_persists_to_the_db(db, monkeypatch):
                 "SELECT scratch_won_today FROM economy_users WHERE user_id=?", (uid,)
             )
             row = await cur.fetchone()
-    assert row[0] == 2 * FOUR_MATCH_PAYOUT
+    assert row[0] == 3 * FOUR_MATCH_PAYOUT
 
 
 async def test_daily_reset_zeroes_scratch_winnings(db):

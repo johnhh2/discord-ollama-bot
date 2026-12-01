@@ -26,7 +26,7 @@ from src.persistence import (
 from src.dailies import keep_in_dailies_channel
 from src.guild_config import get_guild_cfg
 from src.config import (
-    SCRATCH_SYMBOLS, SCRATCHOFF_MAX_DAILY,
+    SCRATCH_SYMBOLS, SCRATCHOFF_MAX_DAILY, SCRATCHOFF_PAYOUTS,
 )
 from src.artifacts import scratchoff_daily_cap
 from src import state, status_manager
@@ -194,14 +194,50 @@ class MiniCactpotGame:
         return CACTPOT_PAYOUTS.get(total, 0)
 
 
+BASE_TITLE = "🎫 Daily Scratchoffs"
+BONUS_TITLE = "🎁 Bonus Scratchoffs"
 
-async def play_scratchoffs(bot, author, channel, guild, count: int = 1) -> int:
-    """Play up to `count` of the user's remaining daily scratchoffs.
+_MATCH_LABELS = {
+    0: "❌ No matches",
+    1: "⭐ 1 Match!",
+    2: "🎉 2 Matches!",
+    3: "🏆 3 Matches!",
+    4: "💎 4 Matches!",
+}
+_DIVIDER = "━━━━━━━━━━━━"
 
-    Extracted from cmd_scratchoff so the dailies-channel reaction handler can
+
+def _results_embed(name: str, goal: list[str], results: list[tuple[int, list[str], int, int]],
+                   cap: int, *, show_goal: bool = True) -> discord.Embed:
+    """One embed for a run of results, all base cards or all bonus cards.
+    Each result is `(attempt_idx, card, matches, payout)`."""
+    bonus = results[0][0] >= SCRATCHOFF_MAX_DAILY
+    won = sum(payout for *_, payout in results)
+
+    lines = ["🎯 **Daily Goal**", " ".join(goal), _DIVIDER] if show_goal else []
+    for attempt_idx, card, matches, payout in results:
+        number = attempt_idx + 1 - (SCRATCHOFF_MAX_DAILY if bonus else 0)
+        outcome = _MATCH_LABELS[matches]
+        if payout > 0:
+            outcome += f" +{payout:,} 🪙"
+        lines.append(f"**Card {number}:** {' '.join(card)} ({outcome})")
+
+    attempts_left = cap - (results[-1][0] + 1)
+    summary = f"**{name}** won **{won:,}** 🪙!" if won > 0 else f"**{name}** didn't win anything."
+    lines += [_DIVIDER, summary, f"Attempts left: {attempts_left}/{cap}"]
+    return emb(
+        BONUS_TITLE if bonus else BASE_TITLE, "\n".join(lines), C_GREEN if won > 0 else C_RED,
+    )
+
+
+async def play_scratchoffs(bot, author, channel, guild) -> int:
+    """Play all of the user's remaining daily scratchoffs.
+
+    Separate from cmd_scratches so the dailies-channel reaction handler can
     run a player's scratchoffs without a commands.Context. `author` must be a
     discord.Member for XP level-up announcements and the Gamblers role grant;
-    results are sent to `channel`. Returns the total coins won across the
+    results are sent to `channel`, the base cards in one embed and any
+    artifact extras in a second. Returns the total coins won across the
     cards played (0 if the daily cap was already spent) — the dailies claim
     uses this as the stake for its flip/slots gamble reactions.
     """
@@ -209,21 +245,17 @@ async def play_scratchoffs(bot, author, channel, guild, count: int = 1) -> int:
     await _ensure_user(uid)
 
     cap = scratchoff_daily_cap(uid)
-    count = max(1, min(cap, count))
 
     today = _ct_today()
     user = state.economy["users"][str(uid)]
-    remaining = scratchoff_attempts_remaining(user, today, cap)
-    if remaining <= 0:
+    count = scratchoff_attempts_remaining(user, today, cap)
+    if count <= 0:
         await save_economy(uid=uid)
         await channel.send(embed=emb("🎰 Daily Limit", f"**{author.display_name}** has used all **{cap}** daily scratchoffs.\nCome back tomorrow!", C_GOLD), silent=True)
         return 0
 
-    count = min(count, remaining)
-
     # Reserve attempts synchronously, before any await — otherwise spammed
-    # !scratchoff calls all pass the remaining > 0 gate and overrun the
-    # daily cap.
+    # !scratches calls all pass the gate above and overrun the daily cap.
     first_attempt = user["scratch_used"]
     user["scratch_used"] += count
 
@@ -235,13 +267,12 @@ async def play_scratchoffs(bot, author, channel, guild, count: int = 1) -> int:
     goal = random.choices(SCRATCH_SYMBOLS, k=4)
     random.seed()
 
-    goal_str = " ".join(goal)
-
     show_hint = not user.get("scratchoff_seen_rewards", False)
     if show_hint:
         user["scratchoff_seen_rewards"] = True
 
     total_won = 0
+    results: list[tuple[int, list[str], int, int]] = []
     for i in range(count):
         attempt_idx = first_attempt + i
         rig_matches = None
@@ -272,22 +303,7 @@ async def play_scratchoffs(bot, author, channel, guild, count: int = 1) -> int:
 
         matches = sum(c == g for c, g in zip(card, goal))
 
-        payout = 0
-        match_text = ""
-        if matches == 0:
-            match_text = "❌ No matches."
-        elif matches == 1:
-            payout = 100
-            match_text = f"⭐ 1 Match! **{author.display_name}** won 100 🪙!"
-        elif matches == 2:
-            payout = 1000
-            match_text = f"🎉 2 Matches! **{author.display_name}** won 1,000 🪙!"
-        elif matches == 3:
-            payout = 10000
-            match_text = f"🏆 3 Matches! **{author.display_name}** won 10,000 🪙!"
-        elif matches == 4:
-            payout = 100000
-            match_text = f"💎 4 Matches! **{author.display_name}** won 100,000 🪙!"
+        payout = SCRATCHOFF_PAYOUTS.get(matches, 0)
 
         await add_balance(uid, payout)
         # Running total for the "best scratchoff day" record. Bumped per card
@@ -307,34 +323,38 @@ async def play_scratchoffs(bot, author, channel, guild, count: int = 1) -> int:
                 if cog and isinstance(author, discord.Member):
                     asyncio.create_task(cog._announce_levelup(author, guild.id))
 
-        card_str = " ".join(card)
-        attempts_left = cap - (attempt_idx + 1)
+        total_won += payout
+        results.append((attempt_idx, card, matches, payout))
+        if i + 1 < count and attempt_idx + 1 != SCRATCHOFF_MAX_DAILY:
+            continue
 
-        embed = discord.Embed(title="🎫 Scratchoff", color=C_GREEN if payout > 0 else C_RED)
-        embed.description = f"Daily Goal: {goal_str}\nYour Card:  {card_str}\n\n{match_text}\n\nAttempts left: {attempts_left}/{cap}"
+        # Only the batch's first embed: bonus cards normally follow the base
+        # ones, but come alone if their artifact was bought after those were used.
+        embed = _results_embed(
+            author.display_name, goal, results, cap, show_goal=results[0][0] == first_attempt,
+        )
 
         if show_hint:
             embed.add_field(name="📊 Payout Info", value="Use `!scratchoffrewards` to see all payouts!", inline=False)
             show_hint = False
 
-        total_won += payout
         msg = await channel.send(embed=embed, silent=True)
 
         # Big wins posted in the guild's dailies channel are pinned until the
         # 5am reset (the reset repost purges the channel and clears the list).
-        await keep_in_dailies_channel(guild, channel, msg, payout)
+        await keep_in_dailies_channel(guild, channel, msg, sum(won for *_, won in results))
+        results = []
 
         # Track full-day scratchoff streak for Gamblers role.
-        # Done after the card embed so the role-grant announcement
-        # appears after the third scratch, not between cards.
-        if (attempt_idx + 1) >= 3 and guild:
+        # Done after the send so the role-grant announcement appears
+        # below the results that earned it.
+        if attempt_idx + 1 >= SCRATCHOFF_MAX_DAILY and guild:
             new_streak = await update_gambler_streak(uid, today)
             await maybe_assign_gambler_role(guild, author, channel, new_streak)
 
     # "Best scratchoff day" record: the gameplay-day's combined payout. Offered
-    # once per batch, not per card, so !scratches / the dailies 🎟️ button
-    # announce one embed, and three separate !scratchoff calls reach the same
-    # total the batch path would.
+    # once per batch, not per card, so it's announced once. A later batch the
+    # same day (a bonus artifact bought since) adds to the same total.
     day_total = int(user.get("scratch_won_today", 0) or 0)
     if guild is not None and day_total > 0:
         if await try_set_record(guild.id, "scratchoff_day", day_total, uid, author.display_name):
@@ -374,17 +394,13 @@ class ScratchoffCog(commands.Cog):
         from src.persistence import init_done
         await init_done.wait()
 
-    @commands.command(name="scratchoff", aliases=["scratch"],
-                      help=f"Play free scratchoffs, matching symbols to the daily goal ({SCRATCHOFF_MAX_DAILY} a day)")
-    async def cmd_scratchoff(self, ctx: commands.Context, count: int = 1):
+    @commands.command(name="scratches", aliases=["scratch", "scratchoff", "scratchoffs"],
+                      help="Use all of your free daily scratchoffs at once, matching symbols to the daily goal "
+                           f"({SCRATCHOFF_MAX_DAILY} a day, plus any from artifacts)")
+    async def cmd_scratches(self, ctx: commands.Context):
         if await check_game_channel(ctx, "Gambling"):
             return
-        await play_scratchoffs(ctx.bot, ctx.author, ctx.channel, ctx.guild, count)
-
-    @commands.command(name="scratches", aliases=["scratchoffs"],
-                      help="Use all of your remaining daily scratchoffs at once")
-    async def cmd_scratches(self, ctx: commands.Context):
-        await ctx.invoke(self.cmd_scratchoff, count=scratchoff_daily_cap(ctx.author.id))
+        await play_scratchoffs(ctx.bot, ctx.author, ctx.channel, ctx.guild)
 
     @commands.hybrid_command(name="streak",
                              description="Your scratchoff streak and how close you are to the Gamblers role",

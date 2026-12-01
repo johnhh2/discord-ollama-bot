@@ -1,6 +1,6 @@
 """Tier E: scratchoff daily-limit logic.
 
-The eligibility check at the top of cmd_scratchoff was extracted into
+The eligibility check at the top of play_scratchoffs was extracted into
 scratchoff_attempts_remaining(user, today) so the rollover + cap can be
 tested in isolation. The full command (RNG card draw, payout tiers,
 streak/role logic) is integration territory; the daily-limit invariant
@@ -14,6 +14,7 @@ import pytest
 import src.state as _state
 import src.economy as _economy
 from src.gambling.scratchoff import (
+    BASE_TITLE, BONUS_TITLE, _DIVIDER,
     ScratchoffCog, scratchoff_attempts_remaining, play_scratchoffs,
 )
 
@@ -71,6 +72,15 @@ class TestScratchoffAttemptsRemaining:
         assert user == {"scratch_date": "2026-05-02", "scratch_used": 2}
 
 
+def _cards(embeds) -> list:
+    """The per-card lines of the result embeds."""
+    return [ln for e in embeds for ln in e.description.splitlines() if ln.startswith("**Card ")]
+
+
+def _labels(embed) -> list:
+    return [line.split(":")[0].strip("*") for line in _cards([embed])]
+
+
 class _StubBot:
     def __init__(self):
         self.user = type("U", (), {"id": 999_999_999})()
@@ -81,8 +91,7 @@ class _StubBot:
 async def test_scratches_role_grant_announced_after_third_card(db, monkeypatch):
     """!scratches plays 3 scratchoffs in one invocation. When the user crosses
     the 3-day full-scratch streak on the third card, the Gamblers role-grant
-    announcement must arrive AFTER the third card embed — not between cards
-    2 and 3, where it used to land."""
+    announcement must arrive after the embed holding the third card."""
     today = "2026-05-02"
     yesterday = "2026-05-01"
 
@@ -116,7 +125,7 @@ async def test_scratches_role_grant_announced_after_third_card(db, monkeypatch):
         if embed is not None:
             # The batch also posts a "🏆 New Record!" embed for the best
             # scratchoff day; classify on title so it isn't counted as a card.
-            kind = "card" if embed.title == "🎫 Scratchoff" else "record"
+            kind = "card" if embed.title == BASE_TITLE else "record"
             events.append((kind, embed.title))
         else:
             events.append(("role_announce", content or ""))
@@ -143,25 +152,22 @@ async def test_scratches_role_grant_announced_after_third_card(db, monkeypatch):
     )
 
     cog = ScratchoffCog(bot=_StubBot())
-    # !scratches is a thin wrapper that invokes cmd_scratchoff with count=3.
-    # Calling the underlying callback directly avoids needing a real
-    # discord.py Context.invoke().
-    await cog.cmd_scratchoff.callback(cog, ctx, count=3)
+    await cog.cmd_scratches.callback(cog, ctx)
 
     card_indices = [i for i, (kind, _) in enumerate(events) if kind == "card"]
     role_indices = [i for i, (kind, _) in enumerate(events) if kind == "role_announce"]
 
-    assert len(card_indices) == 3, f"expected 3 cards, got events={events}"
+    assert len(card_indices) == 1, f"expected 1 results embed, got events={events}"
     assert len(role_indices) == 1, f"expected 1 role announcement, got events={events}"
 
-    assert role_indices[0] > card_indices[2], (
-        f"role announcement landed mid-sequence: events={events}"
+    assert role_indices[0] > card_indices[0], (
+        f"role announcement landed before the results: events={events}"
     )
 
 
 @pytest.mark.asyncio
 async def test_concurrent_scratchoff_invocations_cap_at_three(monkeypatch):
-    """Spamming !scratchoff in rapid succession must not exceed the daily cap.
+    """Spamming !scratches in rapid succession must not exceed the daily cap.
 
     The race: `scratch_used` was checked at the top but incremented inside
     the per-card loop, after Discord I/O — three concurrent invocations each
@@ -206,11 +212,11 @@ async def test_concurrent_scratchoff_invocations_cap_at_three(monkeypatch):
     ctx.guild = None
     ctx.bot = _StubBot()
 
-    cards_drawn: list = []
+    embeds: list = []
 
     async def record_send(content=None, *, embed=None, **kwargs):
-        if embed is not None and embed.title == "🎫 Scratchoff":
-            cards_drawn.append(embed)
+        if embed is not None and embed.title == BASE_TITLE:
+            embeds.append(embed)
         return None
 
     ctx.channel.send = record_send
@@ -218,11 +224,12 @@ async def test_concurrent_scratchoff_invocations_cap_at_three(monkeypatch):
     cog = ScratchoffCog(bot=_StubBot())
 
     await asyncio.gather(
-        cog.cmd_scratchoff.callback(cog, ctx, count=3),
-        cog.cmd_scratchoff.callback(cog, ctx, count=3),
-        cog.cmd_scratchoff.callback(cog, ctx, count=3),
+        cog.cmd_scratches.callback(cog, ctx),
+        cog.cmd_scratches.callback(cog, ctx),
+        cog.cmd_scratches.callback(cog, ctx),
     )
 
+    cards_drawn = _cards(embeds)
     # The cap is 3 cards per day total — not 3 per invocation.
     assert len(cards_drawn) == 3, (
         f"daily cap breached: drew {len(cards_drawn)} cards across 3 concurrent "
@@ -260,18 +267,19 @@ async def _run_rigged_batch(monkeypatch, uid: int, roll: float) -> list[bool]:
 
     author = FakeMember(uid=uid, display_name="player")
     channel = FakeChannel(ch_id=100)
-    cards: list = []
+    embeds: list = []
 
     async def record_send(content=None, *, embed=None, **kwargs):
-        if embed is not None and embed.title == "🎫 Scratchoff":
-            cards.append(embed)
+        if embed is not None and embed.title == BASE_TITLE:
+            embeds.append(embed)
         return None
 
     channel.send = record_send
-    await play_scratchoffs(_StubBot(), author, channel, guild=None, count=3)
+    await play_scratchoffs(_StubBot(), author, channel, guild=None)
 
+    cards = _cards(embeds)
     assert len(cards) == 3
-    return ["💎 4 Matches" in (e.description or "") for e in cards]
+    return ["💎 4 Matches" in line for line in cards]
 
 
 @pytest.mark.asyncio
@@ -291,3 +299,73 @@ async def test_scratch_rig_guaranteed_by_last_card(db, monkeypatch):
     rigged = await _run_rigged_batch(monkeypatch, uid=22, roll=0.99)
     assert rigged == [False, False, True]
     assert 22 not in _state.rigged_scratch
+
+
+# ── Result embeds: base cards in one, artifact extras in another ──────────────
+
+async def _result_embeds(monkeypatch, uid: int, *, used: int = 0, cap: int = 5) -> list:
+    """Play with no matches except a 1-match rig on the day's last card."""
+    today = "2026-05-02"
+    monkeypatch.setattr("src.gambling.scratchoff._ct_today", lambda: today)
+    monkeypatch.setattr("src.gambling.scratchoff.scratchoff_daily_cap", lambda uid: cap)
+    draws = {"n": 0}
+
+    def _fake_choices(pop, k):
+        draws["n"] += 1
+        return [pop[0] if draws["n"] == 1 else pop[1]] * k
+
+    monkeypatch.setattr("src.gambling.scratchoff.random.choices", _fake_choices)
+    monkeypatch.setattr("src.gambling.scratchoff.random.random", lambda: 0.99)
+
+    await _economy._ensure_user(uid)
+    user = _state.economy["users"][str(uid)]
+    user["scratch_date"] = today
+    user["scratch_used"] = used
+    user["scratchoff_seen_rewards"] = True
+    _state.rigged_scratch[uid] = 1
+
+    channel = FakeChannel(ch_id=100)
+    embeds: list = []
+
+    async def record_send(content=None, *, embed=None, **kwargs):
+        embeds.append(embed)
+
+    channel.send = record_send
+    won = await play_scratchoffs(
+        _StubBot(), FakeMember(uid=uid, display_name="player"), channel, guild=None)
+    assert won == 100
+    return embeds
+
+
+@pytest.mark.asyncio
+async def test_bonus_cards_get_their_own_embed(db, monkeypatch):
+    base, bonus = await _result_embeds(monkeypatch, 31)
+
+    assert (base.title, bonus.title) == (BASE_TITLE, BONUS_TITLE)
+    assert _labels(base) == ["Card 1", "Card 2", "Card 3"]
+    assert _labels(bonus) == ["Card 1", "Card 2"]
+    # Dividers set the goal, the one-line results and the summary apart.
+    goal, cards, _summary = base.description.split(f"\n{_DIVIDER}\n")
+    assert "Daily Goal" in goal
+    assert cards.splitlines() == _cards([base])
+    # The base embed right above already shows the goal.
+    cards, _summary = bonus.description.split(f"\n{_DIVIDER}\n")
+    assert cards.splitlines() == _cards([bonus])
+    assert _cards([base])[0] == "**Card 1:** 🍋 🍋 🍋 🍋 (❌ No matches)"
+    assert _cards([bonus])[-1].endswith("(⭐ 1 Match! +100 🪙)")
+    # Each embed totals only its own cards.
+    assert base.description.endswith("**player** didn't win anything.\nAttempts left: 2/5")
+    assert bonus.description.endswith("**player** won **100** 🪙!\nAttempts left: 0/5")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("used, cap, expected", [
+    (0, 3, [(BASE_TITLE, ["Card 1", "Card 2", "Card 3"])]),
+    (2, 5, [(BASE_TITLE, ["Card 3"]), (BONUS_TITLE, ["Card 1", "Card 2"])]),
+    # A bonus artifact bought after the base cards were used.
+    (3, 4, [(BONUS_TITLE, ["Card 1"])]),
+])
+async def test_goal_is_shown_once_on_the_first_embed(db, monkeypatch, used, cap, expected):
+    embeds = await _result_embeds(monkeypatch, 32, used=used, cap=cap)
+    assert [(e.title, _labels(e)) for e in embeds] == expected
+    assert ["Daily Goal" in e.description for e in embeds] == [True, False][:len(embeds)]

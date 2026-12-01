@@ -36,7 +36,6 @@ from src.gambling.scratchoff import play_scratchoffs
 from src.gambling.flip import play_flip
 from src.gambling.slots import play_slots
 from src.games.race import play_bot_race
-from src.artifacts import scratchoff_daily_cap
 from src.config import SLOT_MIN_BET
 from src.dailies import DAILIES_KEEP_MIN
 from src.cogs.lottery_cog import DAILY_TICKET_PRICE
@@ -298,9 +297,7 @@ class DailiesCog(commands.Cog):
                 await lottery_cog.buy_daily_ticket(member, channel, guild, silent=True)
             return
         claimed, prop_rev = await _auto_daily(member, channel, reserve_claim=True)
-        winnings = await play_scratchoffs(
-            self.bot, member, channel, guild, count=scratchoff_daily_cap(member.id)
-        )
+        winnings = await play_scratchoffs(self.bot, member, channel, guild)
         # Property revenue banks with the claim but joins the stake only for
         # users who opted in with `!daily property`. When staked, it's still
         # excluded from the flip/slots record math — auto-staked property

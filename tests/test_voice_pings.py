@@ -632,7 +632,7 @@ async def test_global_handler_reports_unhandled_error(monkeypatch):
 
 @_aio
 async def test_global_handler_shows_usage_on_bad_argument(monkeypatch):
-    """Bad input to a typed param (e.g. `!scratch help` → BadArgument) must reply
+    """Bad input to a typed param (e.g. `!m help` → BadArgument) must reply
     with the command's usage, NOT route to the "⚠️ Command Error" admin report."""
     import src.events as _events
     cog = _events.EventsCog(bot=SimpleNamespace())
@@ -651,13 +651,13 @@ async def test_global_handler_shows_usage_on_bad_argument(monkeypatch):
         sent.append(msg)
 
     err = discord.ext.commands.BadArgument(
-        'Converting to "int" failed for parameter "count".'
+        'Converting to "int" failed for parameter "pos".'
     )
     ctx = SimpleNamespace(
         guild=SimpleNamespace(id=GUILD_ID),
         author=SimpleNamespace(display_name="Xeph", id=SUBSCRIBER_ID),
-        message=SimpleNamespace(content="!scratch help"),
-        command=SimpleNamespace(qualified_name="scratch", signature="[count]"),
+        message=SimpleNamespace(content="!m help"),
+        command=SimpleNamespace(qualified_name="m", signature="<1-9|1-7>"),
         clean_prefix="!",
         send=_send,
     )
@@ -667,7 +667,7 @@ async def test_global_handler_shows_usage_on_bad_argument(monkeypatch):
 
     assert logged == []                 # no admin bug-report
     assert len(_state.audit_log) == 0   # nothing recorded
-    assert sent == ["❌ Usage: `!scratch [count]`"]
+    assert sent == ["❌ Usage: `!m <1-9|1-7>`"]
 
 
 @_aio

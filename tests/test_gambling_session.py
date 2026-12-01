@@ -242,7 +242,7 @@ async def test_gate_lets_anyone_gamble_in_the_thread_and_nothing_else(_record_wr
     _state.gambling_threads[THREAD_ID] = _row(1001)
     stranger = FakeMember(uid=1)
 
-    for cmd in ("slots", "flip", "scratchoff", "scratches", "blackjack", "race", "stop"):
+    for cmd in ("slots", "flip", "scratches", "blackjack", "race", "stop"):
         assert await cog.bot_check(_thread_ctx(stranger, command_name=cmd)) is True
     assert not _record_wrong_channel
 

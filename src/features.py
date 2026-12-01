@@ -45,7 +45,7 @@ FEATURES: dict[str, Feature] = {
     "gambling": Feature(
         "gambling", "🎲 Gambling", "economy",
         "flip, slots, scratchoffs, blackjack, bot races, sessions, lottery",
-        "`!flip`, `!slots`, `!scratchoff`, `!blackjack`, racing the bot for coins, `!session` tables, "
+        "`!flip`, `!slots`, `!scratches`, `!blackjack`, racing the bot for coins, `!session` tables, "
         "the monthly lottery and the Gamblers role.\n"
         "Regular games (chess, hangman, tic-tac-toe, Connect 4, races between players) stay on either way.",
     ),
@@ -95,7 +95,7 @@ COMMAND_FEATURES: dict[str, tuple[str, ...]] = {
     "graph total": ("economy",), "graph crime": ("economy",),
     # gambling
     "flip": ("gambling",), "slots": ("gambling",), "slotsrewards": ("gambling",),
-    "scratchoff": ("gambling",), "scratches": ("gambling",), "streak": ("gambling",),
+    "scratches": ("gambling",), "streak": ("gambling",),
     "scratchoffrewards": ("gambling",), "blackjack": ("gambling",), "session": ("gambling",),
     "gambler-role": ("gambling",), "rig": ("gambling",), "unrig": ("gambling",),
     "lottery": ("gambling",), "graph gambling": ("gambling",),
