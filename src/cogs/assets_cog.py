@@ -4,7 +4,7 @@ Browse the catalog, buy unique bot-wide deeds from the bank, list them for
 sale at any price on the global marketplace (cross-server: a deed listed in
 one guild can be bought from any other), and earn daily revenue that is
 banked automatically with the owner's daily claim (see src/properties.py
-and the property-revenue hook in events._auto_daily).
+and the property-revenue hook in events.claim_daily).
 
 Race safety: buying claims the deed in state.property_owners synchronously
 BEFORE the charge await and rolls back on failure — two concurrent buyers

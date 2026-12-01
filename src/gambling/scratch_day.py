@@ -14,6 +14,11 @@ restart, or from any copy of its message, and still pay once:
               group is shown (in different servers, possibly: cards are
               global) and whether it shows the goal
 
+    reward    {"group", "text"}: the daily reward claimed with the cards, and
+              the group whose message shows it
+    tickets   {guild id: the line saying a ticket was bought there}, once
+              the 🎟️ button has been used
+
 Card indexes below SCRATCHOFF_MAX_DAILY are the base cards and the rest come
 from artifacts; each lot is a group with its own message. Everything here is
 synchronous: a caller that checks `open_cards` and then calls `draw_card`
@@ -26,9 +31,19 @@ from src import state
 from src.artifacts import scratchoff_daily_cap
 from src.config import SCRATCH_SYMBOLS, SCRATCHOFF_MAX_DAILY, SCRATCHOFF_PAYOUTS
 
+# !scratches and its aliases. EventsCog.on_message holds the auto-daily back
+# for these, so the command can show the reward with its cards.
+SCRATCH_COMMANDS = ("scratches", "scratch", "scratchoff", "scratchoffs")
+
 BASE = "base"
 BONUS = "bonus"
 GROUPS = (BASE, BONUS)
+
+
+def is_scratch_command(content: str) -> bool:
+    """Whether `content` is typed as `!scratches`, in any spelling and case."""
+    words = content[1:].split(maxsplit=1) if content.startswith("!") else []
+    return bool(words) and words[0].lower() in SCRATCH_COMMANDS
 
 
 def scratchoff_attempts_remaining(user: dict, today: str, cap: int = SCRATCHOFF_MAX_DAILY) -> int:
@@ -73,6 +88,10 @@ def get_day(uid: int, today: str) -> dict:
 
 def open_cards(uid: int, today: str) -> list[int]:
     """The indexes of the cards the user can still reveal today."""
+    if today < (state.economy["users"][str(uid)].get("scratch_date") or ""):
+        # A redraw that outlived its day. Looking that day up would roll the
+        # counters back and wipe the new day's cards.
+        return []
     day = get_day(uid, today)
     cap = scratchoff_daily_cap(uid)
     remaining = scratchoff_attempts_remaining(state.economy["users"][str(uid)], today, cap)

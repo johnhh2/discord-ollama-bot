@@ -3,6 +3,7 @@ import datetime
 import json
 import time
 import logging
+from typing import NamedTuple
 
 import aiohttp
 import discord
@@ -40,6 +41,7 @@ from src.config import (
     DAILY_REWARD,
 )
 from src import ragebait, state
+from src.gambling.scratch_day import is_scratch_command
 from src.games.blackjack import blackjack_hit, blackjack_stand, blackjack_double
 from src.games.hangman import _process_hangman_guess
 from src.leveling import grant_xp as _grant_xp
@@ -305,18 +307,31 @@ async def _handle_soundboard_ratelimit(bot, guild_id: int, user_id: int):
         return
 
 
-async def _auto_daily(author, channel, *, reserve_claim: bool = False) -> tuple[int, int]:
-    """Award daily coins (plus any pending property revenue) on first
-    interaction of the day. Sends a short message if awarded.
+class DailyClaim(NamedTuple):
+    total: int
+    prop_rev: int          # the part of `total` that is property revenue
+    text: str              # for the top of the scratchoffs: no balance, which their winnings would outdate
+    embed: discord.Embed   # the same as a message of its own
 
-    Takes (author, channel) rather than a Message so the dailies-channel
-    reaction claim (src/cogs/dailies_cog.py) can reuse it.
 
-    Returns (total_awarded, property_portion) — (0, 0) when the daily was
-    already claimed today. The dailies reaction claim passes these to
-    play_scratchoffs, which adds them to the stake its bet buttons offer.
-    It passes `reserve_claim` so auto-repair leaves the claimed coins for that
-    stake.
+async def _auto_daily(author, channel) -> tuple[int, int]:
+    """`claim_daily`, announced in `channel`. Returns (total_awarded,
+    property_portion), (0, 0) when the daily was already claimed today."""
+    claim = await claim_daily(author)
+    if claim is None:
+        return 0, 0
+    await channel.send(embed=claim.embed, silent=True)
+    return claim.total, claim.prop_rev
+
+
+async def claim_daily(author, *, reserve_claim: bool = False) -> "DailyClaim | None":
+    """Award daily coins (plus any pending property revenue), posting
+    nothing. None when the daily was already claimed today.
+
+    The dailies reaction claim (src/cogs/dailies_cog.py) and `!scratches`
+    hand the result to play_scratchoffs, which shows it and adds it to the
+    stake its bet buttons offer. They pass `reserve_claim` so auto-repair
+    leaves the claimed coins for that stake.
     """
     from src.property_repair import claim_report
     from src.properties import bank_property_revenue
@@ -331,7 +346,7 @@ async def _auto_daily(author, channel, *, reserve_claim: bool = False) -> tuple[
             uid, stored, type(stored).__name__, today, type(today).__name__,
         )
     if stored == today:
-        return 0, 0
+        return None
     is_new = user_data.get("last_daily", 0.0) == 0.0
     # Claim the day synchronously BEFORE the awaits (same fix as cmd_daily):
     # add_balance yields, so two qualifying messages in quick succession
@@ -365,19 +380,12 @@ async def _auto_daily(author, channel, *, reserve_claim: bool = False) -> tuple[
         f"\n⚠️ {ins_lapsed} insurance renewal{'s' if ins_lapsed != 1 else ''} couldn't be paid — "
         "coverage lapsed those days." if ins_lapsed else ""
     )
-    prop_note = ""
-    if prop_rev:
-        prop_note = (
-            "\n*Property revenue joins the bet after your dailies scratchoffs — `!daily property off` to leave it out.*"
-            if user_data.get("daily_gamble_property", False)
-            else "\n*Property revenue isn't part of the bet after your dailies scratchoffs — `!daily property on` to include it.*"
-        )
-    await channel.send(embed=emb(
-        "🪙 Daily Reward",
-        f"{greeting} **{DAILY_REWARD:,} 🪙**{prop_str} added. Balance: {await get_balance(uid):,} 🪙{ins_str}{lapse_str}{theft_str}{prop_note}",
-        C_GREEN,
-    ), silent=True)
-    return DAILY_REWARD + prop_rev, prop_rev
+    gained = f"{greeting} **{DAILY_REWARD:,} 🪙**{prop_str} added."
+    notes = f"{ins_str}{lapse_str}{theft_str}"
+    return DailyClaim(
+        DAILY_REWARD + prop_rev, prop_rev, gained + notes,
+        emb("🪙 Daily Reward", f"{gained} Balance: {await get_balance(uid):,} 🪙{notes}", C_GREEN),
+    )
 
 
 async def _passive_ragebait(message: discord.Message, history: list[str], topic: str = ""):
@@ -709,32 +717,42 @@ class EventsCog(commands.Cog):
         gid = message.guild.id if message.guild else None
         shop_on = feature_enabled(gid, "shop")
         economy_on = feature_enabled(gid, "economy")
+        # !scratches claims the daily itself, to show it with the cards. The
+        # auto-daily then runs last, for when the command was refused.
+        daily_last = economy_on and not message.author.bot and is_scratch_command(message.content)
         for handler in () if message.author.bot else (
             self._handle_msg_xp,
             *((self._handle_ragebait, self._handle_mock, self._handle_tax, self._handle_curse) if shop_on else ()),
-            *((self._handle_auto_daily,) if economy_on else ()),
+            *((self._handle_auto_daily,) if economy_on and not daily_last else ()),
         ):
             try:
                 await handler(message)
             except Exception:
                 logging.exception("[on_message] %s failed", handler.__name__)
 
-        # Interceptors — return True if they consumed the message and the rest
-        # of the chain (including AI routing) should be skipped. An interceptor
-        # exception counts as "not consumed" so the command chain still runs.
-        for interceptor in (
-            self._handle_blackjack_input,
-            self._handle_puzzle_answer,
-            self._handle_hangman_guess,
-        ):
-            try:
-                if await interceptor(message):
-                    return
-            except Exception:
-                logging.exception("[on_message] %s failed", interceptor.__name__)
+        try:
+            # Interceptors — return True if they consumed the message and the rest
+            # of the chain (including AI routing) should be skipped. An interceptor
+            # exception counts as "not consumed" so the command chain still runs.
+            for interceptor in (
+                self._handle_blackjack_input,
+                self._handle_puzzle_answer,
+                self._handle_hangman_guess,
+            ):
+                try:
+                    if await interceptor(message):
+                        return
+                except Exception:
+                    logging.exception("[on_message] %s failed", interceptor.__name__)
 
-        # Final stage: AI routing. Always ends with self.bot.process_commands.
-        await self._handle_ai_routing(message)
+            # Final stage: AI routing. Always ends with self.bot.process_commands.
+            await self._handle_ai_routing(message)
+        finally:
+            if daily_last:
+                try:
+                    await self._handle_auto_daily(message)
+                except Exception:
+                    logging.exception("[on_message] late auto-daily failed")
 
     # ── Side-effect handlers ──────────────────────────────────────────────────
 

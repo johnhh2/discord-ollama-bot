@@ -28,11 +28,11 @@ from src.cogs.dailies_cog import (
 )
 from src.cogs.lottery_cog import LotteryCog, DAILY_TICKET_PRICE, TICKET_POOL_SHARE
 from src.cogs.settings_cog import SettingsCog
-from src.gambling.scratch_view import BASE_TITLE, BONUS_TITLE
+from src.gambling.scratch_view import BASE_TITLE, BONUS_TITLE, ScratchTicketButton
 import src.persistence as _persistence
 
 from tests.fakes.discord import FakeCtx, FakeMember, FakeGuild
-from tests.fakes.layout import FakePress, button_ids, layout_title, partial_messageable, press
+from tests.fakes.layout import FakePress, button_ids, layout_text, layout_title, partial_messageable, press
 
 TODAY = "2026-05-02"
 YESTERDAY = "2026-05-01"
@@ -300,9 +300,14 @@ async def test_reaction_claim_runs_daily_and_all_scratchoffs(db, monkeypatch):
     assert user["scratch_used"] == 3          # all dailies used at once
     assert user["daily_date"] == TODAY        # daily reward claimed
     assert user["balance"] >= DAILY_REWARD    # daily + any scratch payouts
-    # 1 daily-reward embed + 1 message holding all 3 cards, both in the dailies channel.
+    # One message holds the reward and all 3 cards.
     titles = _titles(channel)
-    assert titles.count("🪙 Daily Reward") == 1
+    assert "🪙 Daily Reward" not in titles
+    text = layout_text(_card_msgs(channel)[0].view)
+    assert text.startswith("### 🪙 Daily Reward\n")
+    assert f"**{DAILY_REWARD:,} 🪙** added." in text
+    # The balance from before the scratchoffs paid would be wrong here.
+    assert "Balance" not in text
     assert titles.count(BASE_TITLE) == 1
     assert BONUS_TITLE not in titles
 
@@ -344,8 +349,7 @@ async def test_reaction_claim_big_win_registered_for_keeping(db, monkeypatch):
 
     # The sweeper skips the kept win but still deletes ordinary results.
     keep_probe = _sweeper_msg(big_win.id)
-    reward_msg = next(m for m in channel.sent if m.embed is not None and m.embed.title == "🪙 Daily Reward")
-    normal_probe = _sweeper_msg(reward_msg.id)
+    normal_probe = _sweeper_msg(big_win.id + 1000)
     await _delete_unless_kept(keep_probe, 0)
     await _delete_unless_kept(normal_probe, 0)
     keep_probe.delete.assert_not_awaited()
@@ -594,7 +598,7 @@ def _add_lottery_cog(bot, monkeypatch, today=TODAY):
 
 
 @pytest.mark.asyncio
-async def test_ticket_button_buys_the_daily_ticket_and_leaves_the_bet(db, monkeypatch):
+async def test_ticket_button_adds_a_last_line_and_posts_nothing(db, monkeypatch):
     bot, guild, channel, member = await _claim_setup(monkeypatch)
     _pin_no_natural_matches(monkeypatch)
     _state.guild_settings["42"]["lottery_channel"] = 600
@@ -602,22 +606,68 @@ async def test_ticket_button_buys_the_daily_ticket_and_leaves_the_bet(db, monkey
     _add_lottery_cog(bot, monkeypatch)
     cog = _make_cog(bot)
 
-    done = await _claim_then_press(cog, channel, member, guild, TICKET)
+    await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
+    cards = _card_msgs(channel)[-1]
+    posted = len(channel.sent)
+    done = await press(bot, cards, member, guild, channel, TICKET)
 
+    assert len(channel.sent) == posted
+    assert done.told is None
     assert _state.lottery_ticket_grants[(42, 1)]["daily_day"] == TODAY
     assert _state.economy["users"]["1"]["balance"] == 2_000 + DAILY_REWARD - DAILY_TICKET_PRICE
     lot = await _persistence.load_lottery(42)
     assert lot["players"]["1"] == 1
     # Pool share of the ticket price, +1,000 new-player bonus.
     assert lot["prize_pool"] == TICKET_POOL_SHARE + 1_000
-    assert "🎰 Daily Ticket Purchased" in _titles(channel)
-    # The ticket button goes; the bets stay.
+    line = layout_text(done.view).splitlines()[-1]
+    assert line.startswith("🎟️ Bought today's lottery ticket for **1,000 🪙**")
+    assert f"Prize pool **{TICKET_POOL_SHARE + 1_000:,} 🪙** · Your tickets **1/1**" in line
+    # The line is the very end of the message, under the bets that stay.
+    box = done.view.children[0]
+    assert box.children[-1].content == line
     assert [cid.split(":")[0] for cid in button_ids(done.view)] == ["scratchbet"] * 3
 
-    # An old copy of the button reports the ticket it already bought.
-    await press(bot, _card_msgs(channel)[-1], member, guild, channel, TICKET)
-    assert "🎟️ Daily Ticket Already Bought" in _titles(channel)
+    # An old copy of the button says so privately and buys nothing.
+    again = await press(bot, cards, member, guild, channel, TICKET)
+    assert "Daily Ticket Already Bought" in again.told
+    assert len(channel.sent) == posted
     assert (await _persistence.load_lottery(42))["players"]["1"] == 1
+
+    # The line stays through the bet, and is saved for after a restart.
+    cards.view = again.view
+    _state.rigged_flips[1] = 1
+    after_bet = await press(bot, cards, member, guild, channel, FLIP)
+    assert layout_text(after_bet.view).splitlines()[-1] == line
+    assert button_ids(after_bet.view) == []
+    _state.economy["users"].clear()
+    await _persistence.init_db_state()
+    assert _state.economy["users"]["1"]["scratch_day"]["tickets"] == {"42": line}
+
+
+@pytest.mark.asyncio
+async def test_ticket_button_waits_for_every_card_and_refuses_privately(db, monkeypatch):
+    bot, guild, channel, member = await _claim_setup(monkeypatch)
+    _state.guild_settings["42"]["lottery_channel"] = 600
+    _state.economy["users"]["1"]["daily_instant"] = False
+    _add_lottery_cog(bot, monkeypatch)
+    cog = _make_cog(bot)
+    await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
+    cards = _card_msgs(channel)[-1]
+    assert not any(cid.startswith(TICKET) for cid in button_ids(cards.view))
+
+    early = FakePress(bot, cards, member, guild, channel)
+    await ScratchTicketButton(1, TODAY).callback(early)
+    assert "Scratch the rest" in early.told
+
+    cards.view = (await press(bot, cards, member, guild, channel, f"scratch:1:{TODAY}:all")).view
+    _state.economy["users"]["1"]["balance"] = 5
+    posted = len(channel.sent)
+    broke = await press(bot, cards, member, guild, channel, TICKET)
+    assert "Insufficient Funds" in broke.told
+    assert len(channel.sent) == posted
+    assert "🎟️ Bought" not in layout_text(broke.view)
+    # Still on offer: the failed purchase didn't use up the day's ticket.
+    assert any(cid.startswith(TICKET) for cid in button_ids(broke.view))
 
 
 @pytest.mark.asyncio
@@ -701,7 +751,10 @@ async def test_claim_after_the_scratchoffs_were_used_can_still_be_bet(db, monkey
 
     await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
 
-    assert f"{FLIP}:{DAILY_REWARD}" in button_ids(_card_msgs(channel)[-1].view)
+    reposted = _card_msgs(channel)[-1].view
+    assert f"{FLIP}:{DAILY_REWARD}" in button_ids(reposted)
+    assert layout_text(reposted).startswith("### 🪙 Daily Reward\n")
+    assert "🪙 Daily Reward" not in _titles(channel)
 
 
 @pytest.mark.asyncio

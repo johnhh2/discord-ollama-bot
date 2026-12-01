@@ -197,6 +197,10 @@ async def test_concurrent_scratchoff_invocations_cap_at_three(monkeypatch):
     async def _noop_grant_xp(*args, **kwargs):
         return (None, False)
 
+    # cmd_scratches claims the daily before the cards are looked at.
+    async def _yielding_claim(*args, **kwargs):
+        await asyncio.sleep(0)
+    monkeypatch.setattr("src.events.claim_daily", _yielding_claim)
     monkeypatch.setattr("src.gambling.scratchoff.add_balance", _yielding_add_balance)
     # The scratchoff module imports save_economy / grant_xp by name, so the
     # global conftest stubs don't reach these bindings. Patch them too so

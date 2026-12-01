@@ -354,36 +354,40 @@ class LotteryCog(commands.Cog):
             "total_tickets": sum(players.values()),
         }
 
-    async def buy_daily_ticket(self, member, channel, guild, *, silent: bool = False) -> None:
-        """Buy `member`'s once-a-day 1,000 🪙 ticket for this guild's lottery.
+    async def buy_daily_ticket(self, member, channel, guild) -> None:
+        """`purchase_daily_ticket` for the !lottery confirm prompt, with the
+        outcome posted in `channel`."""
+        _line, embed = await self.purchase_daily_ticket(member, guild)
+        await channel.send(embed=embed)
 
-        Backs both purchase paths: the 🎟️ button under finished scratchoffs
-        (src/gambling/scratch_view.py, silent=True) and the !lottery confirm
-        prompt.
+    async def purchase_daily_ticket(self, member, guild) -> "tuple[str | None, discord.Embed]":
+        """Buy `member`'s once-a-day ticket for this guild's lottery, posting
+        nothing.
+
+        Returns (line, embed): the embed says what happened, and the line is
+        the one-line version the 🎟️ button adds under finished scratchoffs
+        (src/gambling/scratch_view.py), or None if nothing was bought.
         """
         uid = member.id
         if getattr(member, "bot", False):
-            await channel.send(embed=_bots_refused_embed(), silent=silent)
-            return
+            return None, _bots_refused_embed()
         await _ensure_user(uid)
 
         cfg = get_guild_cfg(guild.id)
         if not cfg.get("lottery_channel"):
-            await channel.send(embed=emb("🎰 Lottery Disabled", "Lottery channel not configured.", C_GREY), silent=silent)
-            return
+            return None, emb("🎰 Lottery Disabled", "Lottery channel not configured.", C_GREY)
 
         now_cst = _ct_now()
         if _sales_not_started(now_cst):
             ts = int(TICKET_SALES_START_CT.timestamp())
-            await channel.send(embed=emb(
+            return None, emb(
                 "🔒 Ticket Sales Paused",
                 "The lottery switched to a new ticket system, and the current pot "
                 "still holds the old cheap bulk tickets — no fair selling "
                 f"{DAILY_TICKET_PRICE:,} 🪙 tickets into it.\n"
                 f"Sales reopen when the next lottery starts, after the draw <t:{ts}:R>.",
                 C_GREY,
-            ), silent=silent)
-            return
+            )
         if _sales_locked(now_cst):
             reset_ts = next_daily_reset_ts(now_cst)
             if _pre_draw_lock(now_cst):
@@ -396,8 +400,7 @@ class LotteryCog(commands.Cog):
                     "A new lottery just started — its tickets go on sale with the "
                     f"dailies reset <t:{reset_ts}:R>."
                 )
-            await channel.send(embed=emb("🔒 Lottery Locked", reason, C_RED), silent=silent)
-            return
+            return None, emb("🔒 Lottery Locked", reason, C_RED)
 
         # Gate-and-claim runs synchronously (no await between the check and
         # the claim), so a second concurrent invocation bails here instead of
@@ -406,37 +409,41 @@ class LotteryCog(commands.Cog):
         row = _grant_row(guild.id, uid)
         prior = row.get("daily_day")
         if prior == today:
-            await channel.send(embed=emb(
+            return None, emb(
                 "🎟️ Daily Ticket Already Bought",
                 f"**{member.display_name}**, you already have today's ticket for "
                 f"this server. Next one <t:{next_daily_reset_ts()}:R>.",
                 C_GREY,
-            ), silent=silent)
-            return
+            )
         row["daily_day"] = today
 
         result = await self._execute_purchase(guild.id, uid, 1, DAILY_TICKET_PRICE)
         if result.get("error") == "funds":
             row["daily_day"] = prior
-            await channel.send(embed=emb(
+            return None, emb(
                 "💸 Insufficient Funds",
                 f"Today's ticket costs **{DAILY_TICKET_PRICE:,} 🪙** — you have "
                 f"**{await get_balance(uid):,} 🪙**.",
                 C_RED,
-            ), silent=silent)
-            return
+            )
         await _persist_grant_row(guild.id, uid, row)
 
         bonus_msg = "(+1,000 bonus as new player)" if result["was_new_player"] else ""
         timestamp = int(next_lottery_draw_dt(now_cst).timestamp())
-        await channel.send(embed=emb(
+        line = (
+            f"🎟️ Bought today's lottery ticket for **{DAILY_TICKET_PRICE:,} 🪙** · "
+            f"Prize pool **{result['prize_pool']:,} 🪙** · "
+            f"Your tickets **{result['user_tickets']:,}/{result['total_tickets']:,}** · "
+            f"Draw <t:{timestamp}:R>"
+        )
+        return line, emb(
             "🎰 Daily Ticket Purchased",
             f"**{member.display_name}** bought today's 🎟️ for **{DAILY_TICKET_PRICE:,} 🪙**\n\n"
             f"**Prize Pool:** {result['prize_pool']:,} 🪙 {bonus_msg}\n"
             f"**Your Tickets:** {result['user_tickets']:,} / {result['total_tickets']:,} total\n"
             f"**Ends:** <t:{timestamp}:R>",
             C_GREEN,
-        ), silent=silent)
+        )
 
     async def award_chess_tickets(self, guild, uid: int, bot_elo: "int | None" = None) -> int:
         """Free monthly lottery tickets for a chess win in `guild`, topping

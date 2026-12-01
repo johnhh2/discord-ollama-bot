@@ -26,7 +26,7 @@ from src.guild_config import get_guild_cfg
 from src.config import SCRATCHOFF_MAX_DAILY
 from src.artifacts import scratchoff_daily_cap
 from src.gambling.scratch_day import (
-    day_groups, draw_card, get_day, group_of, open_cards,
+    SCRATCH_COMMANDS, day_groups, draw_card, get_day, group_of, open_cards,
 )
 from src.gambling.scratch_view import SCRATCH_ITEMS, post_cards
 from src import state, status_manager
@@ -235,15 +235,16 @@ async def announce_finish(author, channel, guild, day: dict) -> None:
         await announce_record(channel, "scratchoff_day", author.display_name, record[1], holder_id=author.id)
 
 
-async def play_scratchoffs(bot, author, channel, guild, *, claimed: int = 0, prop_rev: int = 0) -> None:
+async def play_scratchoffs(bot, author, channel, guild, *, claim=None) -> None:
     """Post the user's remaining daily scratchoffs: already revealed, or with
     a Scratch button each if they turned `!daily instant` off.
 
     Separate from cmd_scratches so the dailies-channel reaction handler can
     run a player's scratchoffs without a commands.Context. `author` must be a
     discord.Member for XP level-up announcements and the Gamblers role grant.
-    The dailies claim passes what it paid as `claimed` (of which `prop_rev`
-    is property revenue), which joins the stake the bet buttons offer.
+    A caller that claimed the daily passes its `DailyClaim` (src/events.py),
+    which shows at the top of the first message posted and joins the stake
+    the bet buttons offer.
     """
     uid = author.id
     await _ensure_user(uid)
@@ -251,17 +252,21 @@ async def play_scratchoffs(bot, author, channel, guild, *, claimed: int = 0, pro
     today = _ct_today()
     user = state.economy["users"][str(uid)]
     day = get_day(uid, today)
-    day["stake"] += claimed - prop_rev
-    day["prop"] += prop_rev
+    if claim is not None:
+        day["stake"] += claim.total - claim.prop_rev
+        day["prop"] += claim.prop_rev
 
     todo = open_cards(uid, today)
     groups = day_groups(day, todo)
-    if not todo and claimed and groups:
+    if not todo and claim is not None and groups:
         # The cards were used before the claim: repost the last message so
-        # the claim can still be bet.
+        # the claim shows and can still be bet.
+        day["reward"] = {"group": groups[-1], "text": claim.text}
         await post_cards(bot, author, channel, guild, day, groups[-1:])
         return
     if not todo:
+        if claim is not None:
+            await channel.send(embed=claim.embed, silent=True)  # no cards to show it on
         await save_economy(uid=uid)
         cap = scratchoff_daily_cap(uid)
         await channel.send(embed=emb("🎰 Daily Limit", f"**{author.display_name}** has used all **{cap}** daily scratchoffs.\nCome back tomorrow!", C_GOLD), silent=True)
@@ -270,6 +275,8 @@ async def play_scratchoffs(bot, author, channel, guild, *, claimed: int = 0, pro
     # From the first message with a card left, so the last message (the one
     # with the day's buttons) is always the newest.
     groups = groups[groups.index(group_of(todo[0])):]
+    if claim is not None:
+        day["reward"] = {"group": groups[0], "text": claim.text}
     if not user.get("scratchoff_seen_rewards", False):
         user["scratchoff_seen_rewards"] = True
         day["hint"] = groups[0]
@@ -318,13 +325,16 @@ class ScratchoffCog(commands.Cog):
         from src.persistence import init_done
         await init_done.wait()
 
-    @commands.command(name="scratches", aliases=["scratch", "scratchoff", "scratchoffs"],
+    @commands.command(name=SCRATCH_COMMANDS[0], aliases=list(SCRATCH_COMMANDS[1:]),
                       help="Play all of your free daily scratchoffs, matching symbols to the daily goal "
                            f"({SCRATCHOFF_MAX_DAILY} a day, plus any from artifacts)")
     async def cmd_scratches(self, ctx: commands.Context):
         if await check_game_channel(ctx, "Gambling"):
             return
-        await play_scratchoffs(ctx.bot, ctx.author, ctx.channel, ctx.guild)
+        from src.events import claim_daily  # at call time: events imports the cogs' dependencies
+        # Like the auto-daily this stands in for, not for other bots.
+        claim = None if ctx.author.bot else await claim_daily(ctx.author, reserve_claim=True)
+        await play_scratchoffs(ctx.bot, ctx.author, ctx.channel, ctx.guild, claim=claim)
 
     @commands.hybrid_command(name="streak",
                              description="Your scratchoff streak and how close you are to the Gamblers role",

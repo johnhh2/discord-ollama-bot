@@ -207,7 +207,10 @@ async def test_known_top_level_commands_are_registered(loaded_bot):
 async def test_scratch_names_all_use_every_card(loaded_bot):
     """There is no single-card command: every spelling is `!scratches`, and an
     old `!scratch 1` still parses, its number ignored."""
+    from src.gambling.scratch_day import SCRATCH_COMMANDS
     cmd = loaded_bot.get_command("scratches")
+    # on_message recognises the command by these names.
+    assert {cmd.name, *cmd.aliases} == set(SCRATCH_COMMANDS)
     for name in ("scratch", "scratchoff", "scratchoffs"):
         assert loaded_bot.get_command(name) is cmd
     assert cmd.signature == ""

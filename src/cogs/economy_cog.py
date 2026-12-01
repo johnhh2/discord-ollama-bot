@@ -529,14 +529,7 @@ class EconomyCog(commands.Cog):
             f"\n⚠️ {ins_lapsed} insurance renewal{'s' if ins_lapsed != 1 else ''} couldn't be paid — "
             "coverage lapsed those days." if ins_lapsed else ""
         )
-        prop_note = ""
-        if prop_rev:
-            prop_note = (
-                "\n*Property revenue joins the bet after your dailies scratchoffs — `!daily property off` to leave it out.*"
-                if user_data.get("daily_gamble_property", False)
-                else "\n*Property revenue isn't part of the bet after your dailies scratchoffs — `!daily property on` to include it.*"
-            )
-        await ctx.send(embed=emb("🪙 Daily Reward", f"**{ctx.author.display_name}** claimed **+{DAILY_REWARD:,} 🪙**{prop_str}! Balance: **{await get_balance(uid):,} 🪙**{ins_str}{lapse_str}{theft_str}{prop_note}", C_GREEN))
+        await ctx.send(embed=emb("🪙 Daily Reward", f"**{ctx.author.display_name}** claimed **+{DAILY_REWARD:,} 🪙**{prop_str}! Balance: **{await get_balance(uid):,} 🪙**{ins_str}{lapse_str}{theft_str}", C_GREEN))
 
     async def _set_daily_flag(self, ctx, setting: "str | None", key: str, default: bool) -> "bool | None":
         """Set the invoker's `key` to on/off, or flip it when nothing was

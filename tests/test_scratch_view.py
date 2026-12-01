@@ -92,6 +92,10 @@ async def table(db, monkeypatch):
     return t
 
 
+def _claim(total=DAILY_REWARD, prop_rev=0):
+    return SimpleNamespace(total=total, prop_rev=prop_rev, text="Daily coins ready!", embed=object())
+
+
 def _card_id(idx) -> str:
     return f"scratch:{UID}:{TODAY}:{idx}"
 
@@ -103,7 +107,7 @@ def _cards_sent(table) -> list:
 # ── revealing ────────────────────────────────────────────────────────────────
 
 async def test_nothing_is_drawn_or_paid_until_pressed(table):
-    await table.play(claimed=DAILY_REWARD)
+    await table.play(claim=_claim())
 
     base, bonus = _cards_sent(table)
     assert (layout_title(base.view), layout_title(bonus.view)) == (BASE_TITLE, BONUS_TITLE)
@@ -130,7 +134,7 @@ async def test_a_press_reveals_and_pays_only_its_card(table):
 
 
 async def test_finishing_on_the_base_message_puts_the_bets_on_the_bonus_one(table):
-    await table.play(claimed=DAILY_REWARD)
+    await table.play(claim=_claim())
     base, bonus = _cards_sent(table)
     for idx in (3, 4):
         await table.press(bonus, _card_id(idx))
@@ -204,7 +208,7 @@ async def test_double_bets_stake_once(table, monkeypatch):
 
 
 async def test_bet_needs_the_coins_and_the_amount_shown(table, monkeypatch):
-    await table.play(claimed=600, prop_rev=100)
+    await table.play(claim=_claim(600, 100))
     _base, bonus = _cards_sent(table)
     bonus.view = (await table.press(bonus, _card_id("all"))).view
     flip = AsyncMock()
@@ -267,6 +271,148 @@ async def test_day_rolling_over_during_the_press_reveals_nothing(table, monkeypa
     assert table.user["scratch_used"] == 0
 
 
+async def test_a_redraw_that_outlives_its_day_leaves_the_new_one_alone(table, monkeypatch):
+    tomorrow = "2026-05-03"
+    await table.play()
+    _pin_today(monkeypatch, tomorrow)
+    table.user["daily_instant"] = True
+    await table.play()
+    new_day = table.user["scratch_day"]
+
+    assert open_cards(UID, TODAY) == []
+
+    assert table.user["scratch_day"] is new_day and new_day["day"] == tomorrow
+    assert table.user["scratch_date"] == tomorrow and table.user["scratch_used"] == 5
+    assert open_cards(UID, tomorrow) == []
+
+
+async def test_the_reward_stays_on_top_through_presses_and_reposts(table):
+    await table.play(claim=_claim())
+    base, bonus = _cards_sent(table)
+    top = "### 🪙 Daily Reward\nDaily coins ready!\n---\n### " + BASE_TITLE
+    assert layout_text(base.view).startswith(top)
+    assert "Daily Reward" not in layout_text(bonus.view)
+
+    pressed = await table.press(base, _card_id(0))
+    assert layout_text(pressed.view).startswith(top)
+
+    await table.play()
+    new_base, _new_bonus = _cards_sent(table)[2:]
+    assert layout_text(new_base.view).startswith(top)
+    assert len(table.channel.sent) == 4  # only ever the cards
+
+    _state.economy["users"].clear()
+    await _persistence.init_db_state()
+    after_restart = await table.press(new_base, _card_id(1))
+    assert layout_text(after_restart.view).startswith(top)
+
+
+async def test_reward_is_posted_alone_when_there_are_no_cards_to_show(table):
+    table.user.update(scratch_date=TODAY, scratch_used=5)  # used before the day's record existed
+    claim = _claim()
+    await table.play(claim=claim)
+    assert table.channel.sent[0].embed is claim.embed
+    assert not _cards_sent(table)
+
+
+# ── !scratches as the day's first command ────────────────────────────────────
+
+def test_scratch_command_is_recognised_as_typed():
+    from src.gambling.scratch_day import is_scratch_command
+    for text in ("!scratches", "!Scratch 3", "!SCRATCHOFFS", "!scratchoff\n2"):
+        assert is_scratch_command(text)
+    for text in ("scratch", "!", "! ", "", "!scratchoffrewards", "!daily scratch", "hi !scratch"):
+        assert not is_scratch_command(text)
+
+
+async def _type(table, monkeypatch, text: str, *, author=None):
+    """Send `text` through the real on_message, with process_commands running
+    the real !scratches."""
+    import src.events as _events
+    from src.gambling.scratchoff import ScratchoffCog
+    from tests.fakes.discord import FakeCtx
+    monkeypatch.setattr("src.events._ct_today", lambda: TODAY)
+    monkeypatch.setattr(_events, "_grant_xp", AsyncMock(return_value=(0, False)))
+    author = author or table.member
+    ctx = FakeCtx(author=author, guild=table.guild, channel=table.channel)
+    ctx.bot = table.bot
+
+    async def _process(message):
+        if text.lower().startswith("!scratch"):
+            await ScratchoffCog.cmd_scratches.callback(None, ctx)
+    table.bot.process_commands = _process
+    message = SimpleNamespace(content=text, author=author, guild=table.guild, channel=table.channel,
+                              mentions=[], attachments=[], reference=None, id=1)
+    cog = _events.EventsCog(table.bot)
+    monkeypatch.setattr(cog, "_handle_ai_routing", table.bot.process_commands)
+    await cog.on_message(message)
+    return ctx
+
+
+async def test_first_scratches_of_the_day_shows_the_reward_and_bets_it(table, monkeypatch):
+    table.user["daily_instant"] = True
+    await _type(table, monkeypatch, "!Scratch 3")
+
+    base, bonus = _cards_sent(table)
+    # Whatever else was posted (a record), the reward isn't a message of its own.
+    assert "🪙 Daily Reward" not in [m.embed.title for m in table.channel.sent if m.embed is not None]
+    assert layout_text(base.view).startswith("### 🪙 Daily Reward\n")
+    assert table.user["daily_date"] == TODAY
+    assert table.user["balance"] == DAILY_REWARD + 500
+    assert f"scratchbet:{UID}:{TODAY}:flip:{DAILY_REWARD + 500}" in button_ids(bonus.view)
+
+
+async def test_scratches_after_another_command_keeps_the_separate_reward(table, monkeypatch):
+    await _type(table, monkeypatch, "!balance")
+    reward, = table.channel.sent
+    assert reward.embed.title == "🪙 Daily Reward"
+
+    await _type(table, monkeypatch, "!scratches")
+    assert all("Daily Reward" not in layout_text(m.view) for m in _cards_sent(table))
+    assert table.user["balance"] == DAILY_REWARD
+
+
+async def test_refused_scratches_still_claims_the_daily(table, monkeypatch):
+    monkeypatch.setattr("src.gambling.scratchoff.check_game_channel", AsyncMock(return_value=True))
+    await _type(table, monkeypatch, "!scratches")
+    reward, = table.channel.sent
+    assert reward.embed.title == "🪙 Daily Reward"
+    assert table.user["balance"] == DAILY_REWARD and not table.user.get("scratch_used")
+
+
+async def test_two_quick_first_scratches_claim_and_pay_once(table, monkeypatch):
+    table.user["daily_instant"] = True
+    real = _economy.save_economy
+
+    async def _yielding_save(*args, **kwargs):
+        await asyncio.sleep(0)
+        return await real(*args, **kwargs)
+    monkeypatch.setattr("src.economy.save_economy", _yielding_save)
+
+    await asyncio.gather(*(_type(table, monkeypatch, "!scratches") for _ in range(2)))
+
+    assert table.user["balance"] == DAILY_REWARD + 500
+    assert get_day(UID, TODAY)["stake"] == DAILY_REWARD + 500
+    # Whichever ran first, the reward is on the cards.
+    assert get_day(UID, TODAY)["reward"]
+    assert "🪙 Daily Reward" not in [m.embed.title for m in table.channel.sent if m.embed is not None]
+
+
+async def test_failed_scratches_still_claims_the_daily(table, monkeypatch):
+    monkeypatch.setattr("src.gambling.scratchoff.check_game_channel", AsyncMock(side_effect=RuntimeError))
+    with pytest.raises(RuntimeError):
+        await _type(table, monkeypatch, "!scratches")
+    assert table.user["balance"] == DAILY_REWARD
+
+
+async def test_another_bots_scratches_claims_no_daily(table, monkeypatch):
+    other = FakeMember(uid=UID)
+    other.bot = True
+    await _type(table, monkeypatch, "!scratches", author=other)
+    assert _cards_sent(table)
+    assert table.user.get("daily_date") is None and table.user["balance"] == 0
+
+
 # ── reposting, restarts and settings changes ─────────────────────────────────
 
 async def test_reposting_replaces_the_messages_and_stale_copies_pay_nothing(table):
@@ -296,7 +442,7 @@ async def test_turning_instant_on_reveals_what_was_left(table):
 
 
 async def test_the_day_survives_a_restart(table):
-    await table.play(claimed=DAILY_REWARD)
+    await table.play(claim=_claim())
     base, _bonus = _cards_sent(table)
     await table.press(base, _card_id(1))
     before = get_day(UID, TODAY)

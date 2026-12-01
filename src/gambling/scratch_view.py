@@ -117,6 +117,10 @@ def build_message(name: str, uid: int, guild_id: "int | None", channel_id: int, 
     won = winnings(day, group)
 
     box = ui.Container(accent_colour=C_GREEN if won > 0 else C_GOLD if unopened else C_RED)
+    reward = day.get("reward")
+    if reward and reward["group"] == group:
+        box.add_item(ui.TextDisplay(f"### 🪙 Daily Reward\n{reward['text']}"))
+        box.add_item(ui.Separator())
     box.add_item(ui.TextDisplay(f"### {BONUS_TITLE if group == BONUS else BASE_TITLE}"))
     if show_goal:
         box.add_item(ui.TextDisplay(f"🎯 **Daily Goal**\n{' '.join(day['goal'])}"))
@@ -159,6 +163,10 @@ def build_message(name: str, uid: int, guild_id: "int | None", channel_id: int, 
             for button in buttons:
                 row.add_item(button)
             box.add_item(row)
+        # JSON turns the guild id into a string, so it's stored as one.
+        ticket = day.get("tickets", {}).get(str(guild_id))
+        if ticket:
+            box.add_item(ui.TextDisplay(ticket))
 
     view = ui.LayoutView(timeout=None)
     view.add_item(box)
@@ -367,7 +375,8 @@ class ScratchBetButton(ui.DynamicItem[ui.Button],
 
 class ScratchTicketButton(ui.DynamicItem[ui.Button],
                           template=r"scratchticket:(?P<uid>\d+):(?P<day>[\d-]+)"):
-    """Buys the day's lottery ticket; LotteryCog holds the once-a-day gate."""
+    """Buys the day's lottery ticket and adds a line saying so to the message.
+    LotteryCog holds the once-a-day gate."""
 
     def __init__(self, uid: int, day: str):
         super().__init__(ui.Button(label="Lottery ticket", emoji="🎟️", style=discord.ButtonStyle.secondary,
@@ -384,9 +393,20 @@ class ScratchTicketButton(ui.DynamicItem[ui.Button],
         lottery = interaction.client.get_cog("LotteryCog")
         if lottery is None or interaction.guild is None:
             return
-        await lottery.buy_daily_ticket(interaction.user, interaction.channel, interaction.guild, silent=True)
-        day = get_day(self.uid, self.day)
+        day = get_day(self.uid, self.day)  # before the purchase, which may outlast the day
+        line, refused = None, None
+        if open_cards(self.uid, self.day):
+            refused = "Scratch the rest of your cards first."
+        else:
+            line, embed = await lottery.purchase_daily_ticket(interaction.user, interaction.guild)
+            if line is None:
+                refused = f"**{embed.title}**\n{embed.description}"
+        if line:
+            day.setdefault("tickets", {})[str(interaction.guild.id)] = line
+            await save_economy(uid=self.uid)
         await redraw(interaction, day, _last_group(self.uid, day))
+        if refused:
+            await interaction.followup.send(refused, ephemeral=True)
 
 
 SCRATCH_ITEMS = (ScratchButton, ScratchBetButton, ScratchTicketButton)

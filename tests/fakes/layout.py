@@ -17,7 +17,8 @@ def layout_text(view) -> str:
 
 
 def layout_title(view) -> str:
-    return layout_text(view).splitlines()[0].removeprefix("### ")
+    """The scratchoffs' own heading, which a daily reward sits above."""
+    return [line for line in layout_text(view).splitlines() if line.startswith("### ")][-1].removeprefix("### ")
 
 
 def card_lines(view) -> list[str]:

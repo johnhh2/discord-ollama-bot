@@ -36,7 +36,7 @@ from src.gambling.scratchoff import play_scratchoffs
 from src.dailies import DAILIES_KEEP_MIN, DAILIES_MESSAGE_TTL
 from src.dailies_settings import open_daily_settings
 from src.economy import _ensure_user
-from src.events import _auto_daily
+from src.events import _auto_daily, claim_daily
 from src.permissions import is_silenced
 from src.streaks import bump_streak
 from src.reactions import seed_reactions
@@ -290,10 +290,12 @@ class DailiesCog(commands.Cog):
         Result messages need no explicit cleanup; on_message below schedules
         deletion for everything posted in the dailies channel.
         """
+        if not feature_enabled(guild.id, "gambling"):
+            await _auto_daily(member, channel)
+            return
         # reserve_claim: auto-repair leaves the claimed coins for the bet.
-        claimed, prop_rev = await _auto_daily(member, channel, reserve_claim=True)
-        if feature_enabled(guild.id, "gambling"):
-            await play_scratchoffs(self.bot, member, channel, guild, claimed=claimed, prop_rev=prop_rev)
+        claim = await claim_daily(member, reserve_claim=True)
+        await play_scratchoffs(self.bot, member, channel, guild, claim=claim)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):

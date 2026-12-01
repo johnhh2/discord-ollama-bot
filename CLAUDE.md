@@ -175,7 +175,9 @@ Coverage: [tests/test_coin_events.py](tests/test_coin_events.py).
 
 - **A card is drawn and paid when it's revealed,** never at posting, so balances and records can't spoil it. Unrevealed cards are unused attempts and expire at 5am.
 - **Check `open_cards` and call `reveal_cards` with no await between.** It draws every card before its first await. Never un-draw one on a later failure, because `add_balance` has already credited the wallet in memory.
-- **One bet per stake.** Flip, slots and race appear only once every card is revealed, on the day's last message. `take_stake` runs before any await, and the custom_id carries the amount, so a changed stake redraws instead of betting. Only the 🗓️ claim adds its reward to the stake.
+- **One bet per stake.** Flip, slots and race appear only once every card is revealed, on the day's last message. `take_stake` runs before any await, and the custom_id carries the amount, so a changed stake redraws instead of betting. Both 🗓️ and `!scratches` claim the daily through `claim_daily`, which posts nothing: the reward joins the stake and shows at the top of the first scratchoff message (`reward` in the record).
+- **`on_message` runs the auto-daily last for `!scratches`** (`is_scratch_command`), so the command claims first and a refused one still pays the reward. New aliases go in `SCRATCH_COMMANDS`.
+- **The lottery ticket button** also waits for every card. It calls `purchase_daily_ticket`, which posts nothing: a purchase becomes the message's last line (`tickets` in the record) and a refusal is private. Only `!lottery` posts the result.
 - **Messages are Components V2,** which can't hold embeds and whose text pings: pass `allowed_mentions` on every send and edit. Build a fresh view per edit, since reusing one can unregister its `DynamicItem`s.
 - **Every press goes through `_admit`** (silenced, owner, day, command gates, game channel), then re-checks state after its await. Saved messages carry their own guild, since one day's can span servers.
 - **Unfinished cards stay on the dailies channel's keep list** until `release_dailies_message` deletes them, its delay after the last reveal.
@@ -222,7 +224,7 @@ Coverage: [tests/test_migrations.py](tests/test_migrations.py).
 Each property in `src/properties.py` is a **bot-wide unique deed** (PK `property_id` on `property_owners`, mirrored in `state.property_owners`). Ownership and the market have no guild.
 
 1. **Revenue is derived:** `daily_revenue(cost) = cost * 11 // 1000`. Catalog entries carry only `cost`. Interest curves scale the payout, not this.
-2. **Revenue pays only with the daily claim.** `bank_property_revenue` runs inside the synchronously claimed `daily_date` window of `cmd_daily` and `events._auto_daily`. Don't add a payout loop or collect command without moving that gate.
+2. **Revenue pays only with the daily claim.** `bank_property_revenue` runs inside the synchronously claimed `daily_date` window of `cmd_daily` and `events.claim_daily`. Don't add a payout loop or collect command without moving that gate.
 3. **Counted in gameplay days** (`economy.gameplay_day`). Each claim banks one day (`claimable_property_revenue`). Each skipped day adds a day to `pending_property_revenue`, capped at `max(10k + cap artifacts, one day's boosted revenue)`; today's rent is never capped. A deed first pays on `max(day after property_paid_at, acquisition day)`. `bank_property_revenue` stamps `property_paid_at` on every claim, owner or not.
 4. **Kept out of the dailies stake unless opted in** (`!daily property`, column `daily_gamble_property`; split by `bet_stake` in `scratch_day.py`). When staked it is passed as `record_exclude`, which shrinks the record offer, never the payout. Typed `!flip`/`!slots` use `record_exclude=0`. Apply the same split to any new auto-staked income.
 5. **`total_assets` and `highest_property_value` are global stats.**
@@ -315,7 +317,7 @@ Coverage: [tests/test_insurance_types.py](tests/test_insurance_types.py), [tests
 
 ### Subscriptions are charged by the 5am sweep, never the daily claim
 
-`sweep_insurance_subs` runs once per gameplay day from EconomyCog's minute loop (gate: `last_insurance_sweep` in `economy_meta`, claimed before any await). It bills every subscribed type whether or not the user is active. An unaffordable type lapses for the day and the sub is kept; types renew in catalog order. It sends nothing; results accrue in `ins_paid_since_claim` / `ins_lapsed_since_claim`, which the next daily claim reports and resets. **Never attach premiums to `!daily` / `_auto_daily`** — the claim and the dailies stake must not see insurance costs.
+`sweep_insurance_subs` runs once per gameplay day from EconomyCog's minute loop (gate: `last_insurance_sweep` in `economy_meta`, claimed before any await). It bills every subscribed type whether or not the user is active. An unaffordable type lapses for the day and the sub is kept; types renew in catalog order. It sends nothing; results accrue in `ins_paid_since_claim` / `ins_lapsed_since_claim`, which the next daily claim reports and resets. **Never attach premiums to `!daily` / `claim_daily`** — the claim and the dailies stake must not see insurance costs.
 
 Users whose every active server has the shop off are skipped (`insurance_billable`), since they couldn't cancel. A new subscription charges its first day immediately only if coverage ends before the next sweep (`_sub_needs_first_day`).
 
