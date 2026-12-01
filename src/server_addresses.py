@@ -62,16 +62,22 @@ def refusal(user_id: int, guild_id: "int | None") -> "str | None":
     return None
 
 
-async def _public_ip(host: str) -> str:
+async def resolve_ipv4(host: str) -> list[str]:
     loop = asyncio.get_running_loop()
     infos = await asyncio.wait_for(loop.getaddrinfo(host, None, family=socket.AF_INET), LOOKUP_TIMEOUT_SECS)
-    ip = infos[0][4][0]
-    if ipaddress.ip_address(ip).is_global:
-        return ip
+    return [info[4][0] for info in infos]
+
+
+async def bot_public_ip() -> str:
     async with aiohttp.ClientSession() as session:
         async with session.get(PUBLIC_IP_URL, timeout=aiohttp.ClientTimeout(total=LOOKUP_TIMEOUT_SECS)) as resp:
             resp.raise_for_status()
             return str(ipaddress.ip_address((await resp.text()).strip()))
+
+
+async def _public_ip(host: str) -> str:
+    ip = (await resolve_ipv4(host))[0]
+    return ip if ipaddress.ip_address(ip).is_global else await bot_public_ip()
 
 
 async def address_line(key: str) -> str:

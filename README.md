@@ -103,6 +103,13 @@ Coins buy actual Discord effects: nicknames, role creation/colors, channel renam
 - V Rising is read over the Steam server query (A2S), so it also posts player joined/left notices (`!settings vrising-joins off` turns them off). A2S only answers while the server is listed on Steam; to stay unlisted, enable RCON in `ServerHostSettings.json` and set `VRISING_RCON_PORT` instead, which gives online/offline only (no players, join notices or update alerts)
 - Vintage Story has no query protocol: online means the game port accepts a connection, and the version comes from the public master list, so update alerts need the server to be advertised (`AdvertiseServer`). No player count
 
+### 🌐 When the bot loses its internet connection
+- Server checks that fail while the bot is offline, or while a server's hostname won't resolve, are ignored. They don't post offline alerts or count against Minecraft's uptime
+- After an outage of five minutes or more, servers that share the bot's connection get one "Internet Connection Restored" summary instead of separate alerts. It's posted a couple of minutes after the connection returns, with how long it was down and each server's current status. Servers on other networks only post if something changed
+- Shared servers are detected by comparing addresses. If that's wrong (a VPN or CGNAT, for example), set `MC_SERVER_NETWORK`, `VRISING_SERVER_NETWORK` or `VINTAGESTORY_SERVER_NETWORK` to `same` or `remote`
+- For 15 minutes after reconnecting, it takes five failed checks in a row to post an offline alert instead of two
+- Server notices Discord couldn't accept are retried until delivered, unless the bot restarts first. Out-of-date ones are replaced, and player joined/left notices aren't retried
+
 ### 🔌 Read-only MCP server for your agents
 
 An optional sidecar ([botmcp/](botmcp/)) exposes the database and the bot's live state to AI agents (Claude Code, for one) over the Model Context Protocol — nineteen fixed, read-only tools and a schema resource, nothing that can write. It runs as its own container with a SELECT-only database account and a bearer token, binds to one LAN address, and withholds everything users typed, display names and every credential by design; the allowlist is checked against the live schema in CI, so a new table can't leak until someone classifies it.
@@ -169,6 +176,7 @@ All configuration is via environment variables — see [.env.example](.env.examp
 | `VRISING_SERVER_HOST` / `VRISING_QUERY_PORT` | _(disabled)_ / `9877` | V Rising server and its Steam query port. Enables up/down, update and player joined/left notices in the game-servers channel |
 | `VRISING_RCON_PORT` | _(unset)_ | For a server not listed on Steam: poll its RCON port instead (online/offline only) |
 | `VINTAGESTORY_SERVER_HOST` / `VINTAGESTORY_SERVER_PORT` | _(disabled)_ / `42420` | Vintage Story server. Enables up/down notices in the game-servers channel, plus update notices if the server is listed on the public master list under this address |
+| `MC_SERVER_NETWORK` / `VRISING_SERVER_NETWORK` / `VINTAGESTORY_SERVER_NETWORK` | `auto` | Whether each game server shares the bot's internet connection: `same`, `remote`, or `auto` to compare addresses |
 | `WYOMING_TTS_HOST` / `WYOMING_TTS_PORT` / `WYOMING_TTS_VOICE` | _(disabled)_ / `10200` / _(server default)_ | A Wyoming text-to-speech server (Piper, for one) as the bot's container sees it. Enables `!adminannounce` and the paid `!shop announce` |
 | `COMPOSE_PROFILES=mcp` + `MCP_BEARER_TOKEN` / `MCP_BIND_IP` / `MCP_DB_USER` / `MCP_DB_PASSWORD` | _(off)_ | The read-only MCP sidecar for AI agents on your LAN — see [botmcp/README.md](botmcp/README.md) |
 | `NSFW_API_URL` / `NSFW_API_KEY` / `NSFW_API_USER_ID` | _(disabled)_ | Credentials for an NSFW image API, enabling `!nsfw`; servers allow it, restrict it to channels or ban tags with `!settings nsfw` |

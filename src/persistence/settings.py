@@ -48,7 +48,8 @@ async def save_godmode_users():
 
 async def save_bot_settings():
     async with with_transaction() as cur:
-        for k, v in state.bot_settings.items():
+        # A copy: another task may add a key while this one awaits.
+        for k, v in list(state.bot_settings.items()):
             await cur.execute(
                 "INSERT INTO bot_settings (key_name, value_text) VALUES (%s,%s)"
                 " ON DUPLICATE KEY UPDATE value_text=VALUES(value_text)",

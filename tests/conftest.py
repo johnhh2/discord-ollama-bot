@@ -327,6 +327,18 @@ def reset_bot_state(monkeypatch):
     import src.cogs.counter_cog as _counter_cog_mod
     for _prompt in ("open_form", "pick_from_list", "pick_users"):  # bare `!counter add|remove|addperm|removeperm`
         monkeypatch.setattr(_counter_cog_mod, _prompt, _dismissed)
+    # The bot counts as online and every hostname resolves unless a test says
+    # otherwise (src/connection.py). Fresh locks: they bind to a test's loop.
+    import src.connection as _connection_mod
+    import src.server_notices as _server_notices_mod
+
+    async def _yes(*args):
+        return True
+    monkeypatch.setattr(_connection_mod, "internet_up", _yes)
+    monkeypatch.setattr(_connection_mod, "resolves", _yes)
+    monkeypatch.setattr(_connection_mod, "watch", _connection_mod.ConnectionWatch())
+    monkeypatch.setattr(_server_notices_mod, "_queues", {})
+    monkeypatch.setattr(_server_notices_mod, "_flush_lock", _asyncio_for_event.Lock())
     # The user / voice-channel dropdowns a name lookup opens when it misses
     # (src/pickers.py, via resolve_member and VoiceChannelConverter).
     import src.pickers as _pickers_mod

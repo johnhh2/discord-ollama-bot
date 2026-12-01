@@ -35,12 +35,13 @@ import discord
 from discord.ext import commands, tasks
 from mcstatus import BedrockServer
 
-from src import state, status_manager
+from src import connection, state, status_manager
 # Accessed as attributes (not `from`-imported) so the test suite's stubs on
 # the persistence package reach the calls here.
 import src.persistence as persistence
 from src.config import (
     MC_SERVER_HOST, MC_SERVER_PORT, MC_POLL_SECONDS, MC_SERVER_SHOW_IP,
+    MC_SERVER_NETWORK,
     MC_CONSOLE_HOST, MC_CONSOLE_PORT, MC_CONSOLE_PASSWORD,
 )
 from src.helpers import emb, parse_int_amount, C_GREEN, C_RED, C_GREY, C_BLUE, C_PURPLE
@@ -147,6 +148,12 @@ class MonitorState:
     # up-transition) and seeded from mc_server_versions at boot, so the
     # update alert always compares against the last version actually seen.
     version: str | None = None
+    # Set after an unknown poll: the next answer takes the player count
+    # without posting who joined or left meanwhile.
+    resync: bool = False
+    # When the server was last seen before it went down, for "back up after".
+    # None once a poll goes unknown, as the real downtime isn't known.
+    offline_since: float | None = None
 
 
 def _ct_date_iso(ts: float) -> str:
@@ -259,8 +266,16 @@ async def fetch_mc_status() -> "McStatus | None":
             probe.cancel()
 
 
-def _mc_events(prev: MonitorState, status: "McStatus | None") -> tuple[MonitorState, list[str]]:
-    """Fold one poll result into the monitor state.
+def unknown_poll(prev: MonitorState) -> MonitorState:
+    """The state after a poll that says nothing about the server (see
+    src/connection.py)."""
+    return dataclasses.replace(prev, fail_streak=0, resync=True, offline_since=None)
+
+
+def _mc_events(prev: MonitorState, status: "McStatus | None",
+               offline_after: int = MC_OFFLINE_AFTER_FAILURES) -> tuple[MonitorState, list[str]]:
+    """Fold one poll result into the monitor state. `offline_after` is how
+    many failed polls in a row mean the server is offline.
 
     Pure — returns (next_state, events); the loop owns all I/O. Events:
     "came_online", "went_offline", "count_up", "count_down",
@@ -268,13 +283,11 @@ def _mc_events(prev: MonitorState, status: "McStatus | None") -> tuple[MonitorSt
     """
     if status is None:
         streak = prev.fail_streak + 1
-        if prev.online and streak >= MC_OFFLINE_AFTER_FAILURES:
-            return MonitorState(online=False, count=0, fail_streak=streak,
-                                version=prev.version), ["went_offline"]
+        if prev.online and streak >= offline_after:
+            return dataclasses.replace(prev, online=False, count=0, fail_streak=streak), ["went_offline"]
         # Not enough failures yet, or we never saw it up (don't alert on a
         # server that was already down when the bot booted).
-        return MonitorState(online=prev.online, count=prev.count,
-                            fail_streak=streak, version=prev.version), []
+        return dataclasses.replace(prev, fail_streak=streak), []
 
     events = []
     # A version change is a restart, so it stands in for the up-transition
@@ -287,7 +300,7 @@ def _mc_events(prev: MonitorState, status: "McStatus | None") -> tuple[MonitorSt
         events.append("version_changed")
     elif prev.online is False:
         events.append("came_online")
-    elif prev.online is True:
+    elif prev.online is True and not prev.resync:
         if status.players > prev.count:
             events.append("count_up")
         elif status.players < prev.count:
@@ -769,8 +782,41 @@ class MinecraftCog(commands.Cog):
     @tasks.loop(seconds=MC_POLL_SECONDS)
     async def mc_monitor(self):
         status = await fetch_mc_status()
+        if await connection.watch.is_unknown(MC_SERVER_HOST, status):
+            # No sample, so an outage doesn't count against uptime.
+            self._monitor = unknown_poll(self._monitor)
+            self._last_poll_ts = time.time()
+            if status is not None:
+                self._last_seen_online = self._last_poll_ts
+            state.mc_last_ping_ms = None
+            return
+        prev, events = await self._record(
+            status, connection.watch.offline_after(MC_OFFLINE_AFTER_FAILURES))
+        if events:
+            await self._announce(self._event_payloads(events, prev, status))
+
+    def outage_targets(self) -> list[connection.Target]:
+        if not MC_SERVER_HOST:
+            return []
+        return [connection.Target("minecraft", "Minecraft", MC_SERVER_HOST, MC_SERVER_NETWORK,
+                                  fetch_mc_status, self._apply_confirmed)]
+
+    async def _apply_confirmed(self, status: "McStatus | None") -> tuple[MonitorState, list[str]]:
+        result = await self._record(status, 1)
+        if status is None:
+            # Even with no baseline: the summary said it's down, so its
+            # return is news.
+            self._monitor = dataclasses.replace(self._monitor, online=False, count=0, offline_since=None)
+        return result
+
+    async def _record(self, status: "McStatus | None",
+                      offline_after: int) -> tuple[MonitorState, list[str]]:
+        """Fold one poll into the state and stats without posting; returns
+        (previous state, events)."""
         prev = self._monitor
-        self._monitor, events = _mc_events(prev, status)
+        self._monitor, events = _mc_events(prev, status, offline_after)
+        if "went_offline" in events:
+            self._monitor.offline_since = self._last_seen_online
         now = time.time()
         if status is not None:
             self._last_seen_online = now
@@ -832,9 +878,7 @@ class MinecraftCog(commands.Cog):
         # the graph treats "up but no ping this sample" as no data point.
         state.mc_last_online = self._monitor.online
         state.mc_last_ping_ms = float(status.latency_ms) if status else None
-
-        if events:
-            await self._announce(self._event_payloads(events, prev, status))
+        return prev, events
 
     async def _rollup_daily_ping(self, now: float):
         """Fold completed CT days of mc_ping_samples into mc_daily_ping_stats
@@ -908,6 +952,7 @@ class MinecraftCog(commands.Cog):
     async def _before_monitor(self):
         await self.bot.wait_until_ready()
         await persistence.init_done.wait()
+        connection.watch.restore()
         try:
             await self._restore_samples()
         except Exception:
@@ -961,7 +1006,7 @@ class MinecraftCog(commands.Cog):
         return event_payloads("Minecraft", _server_label(), events, prev, status, self._last_seen_online)
 
     async def _announce(self, payloads: list[tuple[str, dict]]):
-        await announce(self.bot, payloads, joins_key="mc_join_notices")
+        await announce(self.bot, payloads, game="Minecraft", joins_key="mc_join_notices")
 
     def status_text(self) -> "str | None":
         """Presence line for the status manager rotation.

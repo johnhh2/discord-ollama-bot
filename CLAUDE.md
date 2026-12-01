@@ -45,6 +45,7 @@ Environment variables (all optional except `DISCORD_TOKEN`):
 | `VRISING_SERVER_HOST` / `VRISING_QUERY_PORT` | _(disabled)_ / `9877` | V Rising server and its Steam query port (enables its notices) |
 | `VRISING_RCON_PORT` | _(unset)_ | V Rising's RCON port; when set, polls it instead (online/offline only, for a server not listed on Steam) |
 | `VINTAGESTORY_SERVER_HOST` / `VINTAGESTORY_SERVER_PORT` | _(disabled)_ / `42420` | Vintage Story server (enables its notices). Use the address it advertises on the master list, or update notices can't find its version |
+| `MC_SERVER_NETWORK` / `VRISING_SERVER_NETWORK` / `VINTAGESTORY_SERVER_NETWORK` | `auto` | Whether the server shares the bot's internet connection (`same` / `remote`; `auto` compares addresses). Decides who is in the outage summary |
 | `WYOMING_TTS_HOST` / `WYOMING_TTS_PORT` | _(disabled)_ / `10200` | Wyoming TTS server (Piper). Enables `!adminannounce` and `!shop announce` |
 | `WYOMING_TTS_VOICE` | _(server default)_ | One of the TTS server's voices |
 | `YTDLP_PATH` | `yt-dlp` | yt-dlp binary; the image sets `/opt/ytdlp/yt-dlp`, the self-updating copy |
@@ -522,6 +523,18 @@ Every monitored server folds its polls through `_mc_events` and posts via [src/s
 - **Vintage Story has no player count** and no query protocol. Don't poll its master list per tick: it is ~4 MB, so it is fetched only while an online stretch lacks a version (`VS_LOOKUP_TRIES`).
 - **Versions persist** in `state.bot_settings` (`<key>_version`) so an update during bot downtime is still announced.
 - **`!gameservers` subcommands answer bare** (`!vrising`, `!vintagestory`) via `_TOP_ALIASES`, like IdleCog. `!gameservers minecraft` forwards to `!mc`, which stays its own group for the shop.
+
+### The bot's own outages
+
+[src/connection.py](src/connection.py) (details in its docstring) keeps the bot's lost connection from reading as servers going down. `GameServersCog.connection_monitor` runs its `tick` for every server, Minecraft included.
+
+- **A poll goes through `watch.is_unknown` before it's recorded,** with no await in between (or re-read `watch.holding`). An unknown poll only applies `unknown_poll`: no events, samples or uptime. A new monitor does the same, calls `watch.restore()` before its first poll and returns `outage_targets()`; a new cog's targets also go in `connection_monitor`.
+- **Being online means any one of `CHECK_TARGETS` connects.** Discord alone can't decide it, since Discord has its own outages. The raw IPs alone can't either: a network that blocks them would hold every poll forever.
+- **The summary replaces the shared servers' own notices.** `closing()` holds polls until each server's `apply` has recorded its state, so a poll can't post the same change. Remote servers are never in it.
+- **Unsure means remote.** The shared/remote answer is saved while online and not refreshed just after an outage, when a DDNS name may still hold the old IP.
+- **Post only through `announce` / `announce_outage`,** which queue per guild and retry. Join notices are never retried, and permanent errors are dropped.
+
+Coverage: [tests/test_connection.py](tests/test_connection.py).
 
 ### Show IP address button
 

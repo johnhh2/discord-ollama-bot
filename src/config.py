@@ -51,6 +51,11 @@ VRISING_QUERY_PORT = int(os.getenv("VRISING_QUERY_PORT") or "9877")
 VRISING_RCON_PORT = int(os.getenv("VRISING_RCON_PORT") or "0")
 VINTAGESTORY_SERVER_HOST = os.getenv("VINTAGESTORY_SERVER_HOST", "")
 VINTAGESTORY_SERVER_PORT = int(os.getenv("VINTAGESTORY_SERVER_PORT") or "42420")
+# Whether each server shares the bot's internet connection: "same", "remote",
+# or anything else to work it out from its address (src/connection.py).
+MC_SERVER_NETWORK = (os.getenv("MC_SERVER_NETWORK") or "auto").strip().lower()
+VRISING_SERVER_NETWORK = (os.getenv("VRISING_SERVER_NETWORK") or "auto").strip().lower()
+VINTAGESTORY_SERVER_NETWORK = (os.getenv("VINTAGESTORY_SERVER_NETWORK") or "auto").strip().lower()
 
 # Voice announcements (!announce): a Wyoming text-to-speech server (Piper, for
 # one) as the bot's container sees it. Unset leaves the command off. The voice

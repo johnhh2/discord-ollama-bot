@@ -19,12 +19,17 @@ shared `!settings channel game-servers` channel.
 The last version seen is kept in `state.bot_settings` (`<key>_version`), so an
 update that lands while the bot is down is announced on the first poll.
 
+This cog also runs src/connection.py's minute loop for every monitored
+server, Minecraft included: it tracks the bot's own connection, posts the
+summary after an outage and retries unsent notices.
+
 `!gameservers` (`!servers`, singular too) shows every configured server live;
 its subcommands also answer bare as `!vrising` / `!vintagestory`, and
 `!gameservers minecraft` forwards to `!mc`.
 """
 import asyncio
 import dataclasses
+import functools
 import logging
 import socket
 import time
@@ -34,14 +39,17 @@ import aiohttp
 import discord
 from discord.ext import commands, tasks
 
-from src import state
+from src import connection, state
 import src.cogs.minecraft_cog as mc_mod
 import src.persistence as persistence
 from src.config import (
     VRISING_SERVER_HOST, VRISING_QUERY_PORT, VRISING_RCON_PORT,
     VINTAGESTORY_SERVER_HOST, VINTAGESTORY_SERVER_PORT,
+    VRISING_SERVER_NETWORK, VINTAGESTORY_SERVER_NETWORK,
 )
-from src.cogs.minecraft_cog import MonitorState, _mc_events
+from src.cogs.minecraft_cog import (
+    MC_OFFLINE_AFTER_FAILURES, MonitorState, _mc_events, unknown_poll,
+)
 from src.forwarding import forward
 from src.helpers import emb, C_GREEN, C_GREY, C_RED
 from src.permissions import requires_perm
@@ -51,6 +59,7 @@ from src.server_notices import announce, event_payloads
 logger = logging.getLogger(__name__)
 
 GAME_POLL_SECONDS = 60
+CONNECTION_CHECK_SECONDS = 60
 GAME_QUERY_TIMEOUT_SECS = 5.0
 
 _A2S_INFO = b"\xff\xff\xff\xffTSource Engine Query\x00"
@@ -89,6 +98,7 @@ class GameServer:
     port: int
     probe: Callable[[str, int], Awaitable[ServerStatus]]
     joins_key: "str | None"   # None: no player count, so no join notices
+    network: str = "auto"     # see connection.Target
 
     @property
     def version_key(self) -> str:
@@ -166,13 +176,15 @@ def configured_servers() -> list[GameServer]:
     servers = []
     if VRISING_SERVER_HOST and VRISING_RCON_PORT:
         servers.append(GameServer("vrising", "V Rising", VRISING_SERVER_HOST, VRISING_RCON_PORT,
-                                  tcp_status, joins_key=None))
+                                  tcp_status, joins_key=None, network=VRISING_SERVER_NETWORK))
     elif VRISING_SERVER_HOST:
         servers.append(GameServer("vrising", "V Rising", VRISING_SERVER_HOST, VRISING_QUERY_PORT,
-                                  a2s_status, joins_key="vrising_join_notices"))
+                                  a2s_status, joins_key="vrising_join_notices",
+                                  network=VRISING_SERVER_NETWORK))
     if VINTAGESTORY_SERVER_HOST:
         servers.append(GameServer("vintagestory", "Vintage Story", VINTAGESTORY_SERVER_HOST,
-                                  VINTAGESTORY_SERVER_PORT, tcp_status, joins_key=None))
+                                  VINTAGESTORY_SERVER_PORT, tcp_status, joins_key=None,
+                                  network=VINTAGESTORY_SERVER_NETWORK))
     return servers
 
 
@@ -190,6 +202,8 @@ class GameServersCog(commands.Cog):
         self._vs_tried_at = 0.0
         if self.servers:
             self.game_monitor.start()
+        if self.servers or mc_mod.MC_SERVER_HOST:
+            self.connection_monitor.start()
         # Tests hand in a fake bot and call the callbacks directly.
         if isinstance(bot, commands.Bot):
             for name, attr, aliases in _TOP_ALIASES:
@@ -206,6 +220,7 @@ class GameServersCog(commands.Cog):
     def cog_unload(self):
         if self.servers:
             self.game_monitor.cancel()
+        self.connection_monitor.cancel()
         if isinstance(self.bot, commands.Bot):
             self.bot.remove_dynamic_items(ShowAddressButton)
             for name, _attr, _aliases in _TOP_ALIASES:
@@ -218,21 +233,88 @@ class GameServersCog(commands.Cog):
     @game_monitor.before_loop
     async def _before_monitor(self):
         await self.bot.wait_until_ready()
+        # Ready comes before the saved versions and outage are loaded.
+        await persistence.init_done.wait()
+        connection.watch.restore()
         for server in self.servers:
             self._monitors.setdefault(
                 server.key, MonitorState(version=state.bot_settings.get(server.version_key) or None))
 
-    async def _poll(self, server: GameServer):
+    @tasks.loop(seconds=CONNECTION_CHECK_SECONDS)
+    async def connection_monitor(self):
         try:
-            status = await server.probe(server.host, server.port)
+            mc = self.bot.get_cog("MinecraftCog")
+            await connection.tick(self.bot, (mc.outage_targets() if mc else []) + self.outage_targets())
+        except Exception:
+            # An escaped error would stop the loop, and an open outage would
+            # then hold every poll until the next restart.
+            logger.exception("[connection] tick failed")
+
+    @connection_monitor.before_loop
+    async def _before_connection_monitor(self):
+        await self.bot.wait_until_ready()
+        await persistence.init_done.wait()
+        connection.watch.restore()
+
+    def outage_targets(self) -> list[connection.Target]:
+        return [connection.Target(server.key, server.game, server.host, server.network,
+                                  functools.partial(self._probe, server),
+                                  functools.partial(self._apply_confirmed, server))
+                for server in self.servers]
+
+    async def _probe(self, server: GameServer) -> "ServerStatus | None":
+        try:
+            return await server.probe(server.host, server.port)
         except Exception as exc:
             logger.debug("[%s] poll failed: %s", server.key, exc)
-            status = None
+            return None
+
+    async def _poll(self, server: GameServer):
+        status = await self._probe(server)
+        unknown = await connection.watch.is_unknown(server.host, status)
+        if not unknown and status is not None and server.key == "vintagestory":
+            status.version = await self._vintagestory_version(server)
+            unknown = connection.watch.holding
+        if unknown:
+            self._monitors[server.key] = unknown_poll(self._monitors.get(server.key) or MonitorState())
+            if status is not None:
+                self._last_seen_online[server.key] = time.time()
+            if server.key == "vintagestory":
+                # It may be updated unseen, so it's looked up again afterwards.
+                self._forget_vintagestory_version()
+            return
+
+        prev, events = await self._record(
+            server, status, connection.watch.offline_after(MC_OFFLINE_AFTER_FAILURES))
+        if events:
+            label = f"The {server.game} server"
+            payloads = event_payloads(server.game, label, events, prev, status,
+                                      self._last_seen_online.get(server.key) if status is None else None)
+            await announce(self.bot, payloads, game=server.game, joins_key=server.joins_key)
+
+    async def _apply_confirmed(self, server: GameServer,
+                               status: "ServerStatus | None") -> tuple[MonitorState, list[str]]:
         if status is not None and server.key == "vintagestory":
             status.version = await self._vintagestory_version(server)
+        result = await self._record(server, status, 1)
+        if status is None:
+            # Even with no baseline: the summary said it's down, so its
+            # return is news.
+            self._monitors[server.key] = dataclasses.replace(
+                self._monitors[server.key], online=False, count=0, offline_since=None)
+        return result
 
+    def _forget_vintagestory_version(self):
+        self._vs_version, self._vs_tries, self._vs_tried_at = None, 0, 0.0
+
+    async def _record(self, server: GameServer, status: "ServerStatus | None",
+                      offline_after: int) -> tuple[MonitorState, list[str]]:
+        """Fold one poll into the state without posting; returns (previous
+        state, events)."""
         prev = self._monitors.get(server.key) or MonitorState()
-        self._monitors[server.key], events = _mc_events(prev, status)
+        self._monitors[server.key], events = _mc_events(prev, status, offline_after)
+        if "went_offline" in events:
+            self._monitors[server.key].offline_since = self._last_seen_online.get(server.key)
         now = time.time()
         if status is not None:
             self._last_seen_online[server.key] = now
@@ -240,7 +322,7 @@ class GameServersCog(commands.Cog):
         elif self._monitors[server.key].online is False:
             self._online_since.pop(server.key, None)
             if server.key == "vintagestory":
-                self._vs_version, self._vs_tries, self._vs_tried_at = None, 0, 0.0
+                self._forget_vintagestory_version()
 
         if status is not None and status.version and status.version != prev.version:
             state.bot_settings[server.version_key] = status.version
@@ -248,12 +330,7 @@ class GameServersCog(commands.Cog):
                 await persistence.save_bot_settings()
             except Exception:
                 logger.exception("[%s] failed to persist server version", server.key)
-
-        if events:
-            label = f"The {server.game} server"
-            payloads = event_payloads(server.game, label, events, prev, status,
-                                      self._last_seen_online.get(server.key) if status is None else None)
-            await announce(self.bot, payloads, joins_key=server.joins_key)
+        return prev, events
 
     async def _vintagestory_version(self, server: GameServer) -> str:
         # "" until found: an empty version keeps the monitor's baseline.
