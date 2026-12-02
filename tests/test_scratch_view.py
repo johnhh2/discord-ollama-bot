@@ -23,7 +23,7 @@ from src.gambling.scratchoff import play_scratchoffs
 
 from tests.fakes.discord import FakeGuild, FakeMember
 from tests.fakes.layout import (
-    FakePress, button_ids, card_lines, layout_text, layout_title, partial_messageable, press,
+    FakePress, button_ids, card_lines, layout_text, layout_titles, partial_messageable, press,
 )
 
 TODAY = "2026-05-02"
@@ -109,69 +109,73 @@ def _cards_sent(table) -> list:
 async def test_nothing_is_drawn_or_paid_until_pressed(table):
     await table.play(claim=_claim())
 
-    base, bonus = _cards_sent(table)
-    assert (layout_title(base.view), layout_title(bonus.view)) == (BASE_TITLE, BONUS_TITLE)
-    assert button_ids(base.view) == [_card_id(0), _card_id(1), _card_id(2)]
-    # Only the last message has Scratch all, and no bet shows yet.
-    assert button_ids(bonus.view) == [_card_id(3), _card_id(4), _card_id("all")]
-    assert card_lines(base.view) == ["**Card 1:**", "**Card 2:**", "**Card 3:**"]
+    msg, = _cards_sent(table)
+    # One message; each group keeps its own heading and card numbers.
+    assert layout_titles(msg.view) == [BASE_TITLE, BONUS_TITLE]
+    assert card_lines(msg.view) == ["**Card 1:**", "**Card 2:**", "**Card 3:**", "**Card 1:**", "**Card 2:**"]
+    text = layout_text(msg.view)
+    assert text.index(BASE_TITLE) < text.index("Daily Goal") < text.index("---\n### " + BONUS_TITLE)
+    assert text.count("Daily Goal") == 1
+    # Scratch all is under the cards, and no bet shows yet.
+    assert button_ids(msg.view) == [_card_id(0), _card_id(1), _card_id(2), _card_id(3), _card_id(4), _card_id("all")]
     assert table.user["scratch_used"] == 0 and table.user["balance"] == 0
     # A V2 message's text would ping a mention in the player's name.
-    assert base.kwargs["allowed_mentions"].users is False
+    assert msg.kwargs["allowed_mentions"].users is False
 
 
 async def test_a_press_reveals_and_pays_only_its_card(table):
     await table.play()
-    base, bonus = _cards_sent(table)
+    msg, = _cards_sent(table)
 
-    done = await table.press(base, _card_id(1))
+    done = await table.press(msg, _card_id(1))
 
-    assert card_lines(done.view) == ["**Card 1:**", "**Card 2:** 🍒 🍋 🍋 🍋 (⭐ 1 Match! +100 🪙)", "**Card 3:**"]
-    assert button_ids(done.view) == [_card_id(0), _card_id(2)]
-    assert "Left to scratch: 2" in layout_text(done.view)
+    assert card_lines(done.view) == [
+        "**Card 1:**", "**Card 2:** 🍒 🍋 🍋 🍋 (⭐ 1 Match! +100 🪙)", "**Card 3:**", "**Card 1:**", "**Card 2:**",
+    ]
+    assert button_ids(done.view) == [_card_id(0), _card_id(2), _card_id(3), _card_id(4), _card_id("all")]
+    assert "Left to scratch: 4" in layout_text(done.view)
     assert table.user["balance"] == 100 and table.user["scratch_used"] == 1
-    bonus.edit.assert_not_awaited()
+    msg.edit.assert_not_awaited()  # the press edits its own message
 
 
-async def test_finishing_on_the_base_message_puts_the_bets_on_the_bonus_one(table):
+async def test_bets_show_under_the_cards_once_all_are_revealed(table):
     await table.play(claim=_claim())
-    base, bonus = _cards_sent(table)
-    for idx in (3, 4):
-        await table.press(bonus, _card_id(idx))
-    for idx in (0, 1):
-        await table.press(base, _card_id(idx))
-    bonus.edit.assert_not_awaited()
+    msg, = _cards_sent(table)
+    for idx in (3, 4, 0, 1):
+        pressed = await table.press(msg, _card_id(idx))
+        assert not any(cid.startswith("scratchbet:") for cid in button_ids(pressed.view))
 
-    last = await table.press(base, _card_id(2))
+    last = await table.press(msg, _card_id(2))
 
-    assert button_ids(last.view) == []
-    bets = button_ids(bonus.edit.await_args.kwargs["view"])
     stake = DAILY_REWARD + 500
-    assert bets == [f"scratchbet:{UID}:{TODAY}:{kind}:{stake}" for kind in ("flip", "slots", "race")]
+    assert button_ids(last.view) == [f"scratchbet:{UID}:{TODAY}:{kind}:{stake}" for kind in ("flip", "slots", "race")]
+    assert layout_titles(last.view) == [BASE_TITLE, BONUS_TITLE]
 
 
-async def test_bets_go_on_the_base_message_without_bonus_cards(table, monkeypatch):
+async def test_without_bonus_cards_there_is_no_bonus_heading(table, monkeypatch):
     monkeypatch.setattr("src.gambling.scratch_day.scratchoff_daily_cap", lambda uid: 3)
     await table.play()
-    base, = _cards_sent(table)
-    assert button_ids(base.view)[-1] == _card_id("all")
-    done = await table.press(base, _card_id("all"))
+    msg, = _cards_sent(table)
+    assert layout_titles(msg.view) == [BASE_TITLE]
+    assert button_ids(msg.view)[-1] == _card_id("all")
+    done = await table.press(msg, _card_id("all"))
     assert all(cid.startswith("scratchbet:") and cid.endswith(":300") for cid in button_ids(done.view))
 
 
 async def test_scratch_all_reveals_the_rest(table):
     await table.play()
-    base, bonus = _cards_sent(table)
-    await table.press(base, _card_id(0))
-    done = await table.press(bonus, _card_id("all"))
+    msg, = _cards_sent(table)
+    await table.press(msg, _card_id(0))
+    done = await table.press(msg, _card_id("all"))
     assert table.user["balance"] == 500 and table.user["scratch_used"] == 5
-    assert layout_title(done.view) == BONUS_TITLE
-    assert not any(cid.startswith("scratch:") for cid in button_ids(base.edit.await_args.kwargs["view"]))
+    assert layout_titles(done.view) == [BASE_TITLE, BONUS_TITLE]
+    assert not any(cid.startswith("scratch:") for cid in button_ids(done.view))
+    assert "**player** won **500** 🪙!" in layout_text(done.view)
 
 
 async def test_double_presses_pay_once(table, monkeypatch):
     await table.play()
-    base, bonus = _cards_sent(table)
+    msg, = _cards_sent(table)
     import src.gambling.scratchoff as _scratchoff
     real = _scratchoff.add_balance
 
@@ -180,8 +184,8 @@ async def test_double_presses_pay_once(table, monkeypatch):
         return await real(*args, **kwargs)
     monkeypatch.setattr("src.gambling.scratchoff.add_balance", _yielding)
 
-    await asyncio.gather(*(table.press(base, _card_id(0)) for _ in range(3)),
-                         table.press(bonus, _card_id("all")), table.press(bonus, _card_id("all")))
+    await asyncio.gather(*(table.press(msg, _card_id(0)) for _ in range(3)),
+                         table.press(msg, _card_id("all")), table.press(msg, _card_id("all")))
 
     assert table.user["balance"] == 500
     assert table.user["scratch_used"] == 5
@@ -189,9 +193,8 @@ async def test_double_presses_pay_once(table, monkeypatch):
 
 async def test_double_bets_stake_once(table, monkeypatch):
     await table.play()
-    _base, bonus = _cards_sent(table)
-    done = await table.press(bonus, _card_id("all"))
-    bonus.view = done.view
+    msg, = _cards_sent(table)
+    msg.view = (await table.press(msg, _card_id("all"))).view
     played = []
 
     async def _flip(member, channel, guild, stake, record_exclude=0):
@@ -203,31 +206,31 @@ async def test_double_bets_stake_once(table, monkeypatch):
     monkeypatch.setattr("src.gambling.scratch_view.save_economy", _yielding_save)
 
     bet = f"scratchbet:{UID}:{TODAY}:flip"
-    await asyncio.gather(table.press(bonus, bet), table.press(bonus, bet))
+    await asyncio.gather(table.press(msg, bet), table.press(msg, bet))
     assert played == [500]
 
 
 async def test_bet_needs_the_coins_and_the_amount_shown(table, monkeypatch):
     await table.play(claim=_claim(600, 100))
-    _base, bonus = _cards_sent(table)
-    bonus.view = (await table.press(bonus, _card_id("all"))).view
+    msg, = _cards_sent(table)
+    msg.view = (await table.press(msg, _card_id("all"))).view
     flip = AsyncMock()
     monkeypatch.setattr("src.gambling.scratch_view.play_flip", flip)
     bet = f"scratchbet:{UID}:{TODAY}:flip"
 
     # The claim's coins were never credited here, so the wallet has only the 500 won.
-    short = await table.press(bonus, bet)
+    short = await table.press(msg, bet)
     assert "you have **500 🪙**" in short.told
 
     # Opting property revenue in changes the stake under the button.
     table.user.update(balance=5_000, daily_gamble_property=True)
-    changed = await table.press(bonus, bet)
+    changed = await table.press(msg, bet)
     assert "updated the buttons" in changed.told
     assert f"{bet}:1100" in button_ids(changed.view)
     flip.assert_not_awaited()
 
-    bonus.view = changed.view
-    await table.press(bonus, bet)
+    msg.view = changed.view
+    await table.press(msg, bet)
     assert flip.await_args.args[3] == 1_100 and flip.await_args.kwargs == {"record_exclude": 100}
     assert get_day(UID, TODAY)["stake"] == get_day(UID, TODAY)["prop"] == 0
 
@@ -236,7 +239,7 @@ async def test_bet_needs_the_coins_and_the_amount_shown(table, monkeypatch):
 
 async def test_refused_presses_reveal_nothing(table, monkeypatch):
     await table.play()
-    base, _bonus = _cards_sent(table)
+    base, = _cards_sent(table)
 
     other = await table.press(base, _card_id(0), FakeMember(uid=2))
     assert "Not your scratchoffs" in other.told
@@ -264,7 +267,7 @@ async def test_refused_presses_reveal_nothing(table, monkeypatch):
 
 async def test_day_rolling_over_during_the_press_reveals_nothing(table, monkeypatch):
     await table.play()
-    base, _bonus = _cards_sent(table)
+    base, = _cards_sent(table)
     interaction = FakePress(table.bot, base, table.member, table.guild, table.channel)
     interaction.response.defer = AsyncMock(side_effect=lambda: _pin_today(monkeypatch, "2026-05-03"))
     await ScratchButton(UID, TODAY, "0").callback(interaction)
@@ -288,22 +291,22 @@ async def test_a_redraw_that_outlives_its_day_leaves_the_new_one_alone(table, mo
 
 async def test_the_reward_stays_on_top_through_presses_and_reposts(table):
     await table.play(claim=_claim())
-    base, bonus = _cards_sent(table)
+    msg, = _cards_sent(table)
     top = "### 🪙 Daily Reward\nDaily coins ready!\n---\n### " + BASE_TITLE
-    assert layout_text(base.view).startswith(top)
-    assert "Daily Reward" not in layout_text(bonus.view)
+    assert layout_text(msg.view).startswith(top)
+    assert layout_text(msg.view).count("Daily Reward") == 1
 
-    pressed = await table.press(base, _card_id(0))
+    pressed = await table.press(msg, _card_id(0))
     assert layout_text(pressed.view).startswith(top)
 
     await table.play()
-    new_base, _new_bonus = _cards_sent(table)[2:]
-    assert layout_text(new_base.view).startswith(top)
-    assert len(table.channel.sent) == 4  # only ever the cards
+    new_msg, = _cards_sent(table)[1:]
+    assert layout_text(new_msg.view).startswith(top)
+    assert len(table.channel.sent) == 2  # only ever the cards
 
     _state.economy["users"].clear()
     await _persistence.init_db_state()
-    after_restart = await table.press(new_base, _card_id(1))
+    after_restart = await table.press(new_msg, _card_id(1))
     assert layout_text(after_restart.view).startswith(top)
 
 
@@ -353,13 +356,13 @@ async def test_first_scratches_of_the_day_shows_the_reward_and_bets_it(table, mo
     table.user["daily_instant"] = True
     await _type(table, monkeypatch, "!Scratch 3")
 
-    base, bonus = _cards_sent(table)
+    msg, = _cards_sent(table)
     # Whatever else was posted (a record), the reward isn't a message of its own.
     assert "🪙 Daily Reward" not in [m.embed.title for m in table.channel.sent if m.embed is not None]
-    assert layout_text(base.view).startswith("### 🪙 Daily Reward\n")
+    assert layout_text(msg.view).startswith("### 🪙 Daily Reward\n")
     assert table.user["daily_date"] == TODAY
     assert table.user["balance"] == DAILY_REWARD + 500
-    assert f"scratchbet:{UID}:{TODAY}:flip:{DAILY_REWARD + 500}" in button_ids(bonus.view)
+    assert f"scratchbet:{UID}:{TODAY}:flip:{DAILY_REWARD + 500}" in button_ids(msg.view)
 
 
 async def test_scratches_after_another_command_keeps_the_separate_reward(table, monkeypatch):
@@ -415,25 +418,45 @@ async def test_another_bots_scratches_claims_no_daily(table, monkeypatch):
 
 # ── reposting, restarts and settings changes ─────────────────────────────────
 
-async def test_reposting_replaces_the_messages_and_stale_copies_pay_nothing(table):
+async def test_reposting_replaces_the_message_and_stale_copies_pay_nothing(table):
     await table.play()
-    base, bonus = _cards_sent(table)
-    await table.press(base, _card_id(0))
+    old, = _cards_sent(table)
+    await table.press(old, _card_id(0))
 
     await table.play()
 
-    new_base, _new_bonus = _cards_sent(table)[2:]
-    base.delete.assert_awaited_once()
-    bonus.delete.assert_awaited_once()
-    assert card_lines(new_base.view)[0].endswith("(⭐ 1 Match! +100 🪙)")
-    stale = await table.press(base, _card_id(0))
+    new, = _cards_sent(table)[1:]
+    old.delete.assert_awaited_once()
+    assert card_lines(new.view)[0].endswith("(⭐ 1 Match! +100 🪙)")
+    stale = await table.press(old, _card_id(0))
     assert table.user["balance"] == 100
-    assert button_ids(stale.view) == [_card_id(1), _card_id(2)]
+    assert button_ids(stale.view)[:2] == [_card_id(1), _card_id(2)]
+    # A press on an old copy brings the day's own message up to date too.
+    assert button_ids(new.edit.await_args.kwargs["view"]) == button_ids(stale.view)
+
+
+async def test_a_day_saved_with_two_messages_is_reposted_as_one(table):
+    """A day posted before the groups shared a message keeps one per group."""
+    await table.play()
+    old_base, = _cards_sent(table)
+    old_bonus = await table.channel.send(content="bonus")
+    day = get_day(UID, TODAY)
+    day["messages"] = {
+        group: {"guild": GID, "channel": DAILIES, "message": m.id, "goal": group == "base"}
+        for group, m in (("base", old_base), ("bonus", old_bonus))
+    }
+    del day["message"]
+
+    await table.play()
+
+    old_base.delete.assert_awaited_once()
+    old_bonus.delete.assert_awaited_once()
+    assert "messages" not in day and day["message"]["message"] == _cards_sent(table)[-1].id
 
 
 async def test_turning_instant_on_reveals_what_was_left(table):
     await table.play()
-    base, _bonus = _cards_sent(table)
+    base, = _cards_sent(table)
     await table.press(base, _card_id(0))
     table.user["daily_instant"] = True
     await table.play()
@@ -443,7 +466,7 @@ async def test_turning_instant_on_reveals_what_was_left(table):
 
 async def test_the_day_survives_a_restart(table):
     await table.play(claim=_claim())
-    base, _bonus = _cards_sent(table)
+    base, = _cards_sent(table)
     await table.press(base, _card_id(1))
     before = get_day(UID, TODAY)
 
@@ -464,9 +487,9 @@ async def test_selling_a_bonus_artifact_cannot_add_cards(table, monkeypatch):
     """Revealing the bonus cards first, then dropping to the base cap, leaves
     one attempt, not all three base cards."""
     await table.play()
-    _base, bonus = _cards_sent(table)
-    await table.press(bonus, _card_id(3))
-    await table.press(bonus, _card_id(4))
+    msg, = _cards_sent(table)
+    await table.press(msg, _card_id(3))
+    await table.press(msg, _card_id(4))
     monkeypatch.setattr("src.gambling.scratch_day.scratchoff_daily_cap", lambda uid: 3)
     assert open_cards(UID, TODAY) == [0]
 
@@ -488,13 +511,13 @@ async def test_unfinished_cards_are_kept_then_released(table, monkeypatch):
     monkeypatch.setattr("src.gambling.scratch_view.release_dailies_message",
                         lambda bot, gid, cid, mid: released.append((gid, cid, mid)))
     await table.play()
-    base, bonus = _cards_sent(table)
-    assert _state.guild_settings[str(GID)]["dailies_keep_ids"] == [base.id, bonus.id]
+    msg, = _cards_sent(table)
+    assert _state.guild_settings[str(GID)]["dailies_keep_ids"] == [msg.id]
 
-    await table.press(base, _card_id(0))
+    await table.press(msg, _card_id(0))
     assert released == []
-    await table.press(bonus, _card_id("all"))
-    assert released == [(GID, DAILIES, base.id), (GID, DAILIES, bonus.id)]
+    await table.press(msg, _card_id("all"))
+    assert released == [(GID, DAILIES, msg.id)]
 
 
 async def test_release_waits_before_deleting(table, monkeypatch):
@@ -526,7 +549,7 @@ async def test_buttons_dispatch_from_a_raw_message_after_a_restart(table, monkey
     """A fresh ViewStore knows only the registered classes. It has to find
     the button inside a Section or row of the message Discord sends back."""
     await table.play()
-    base, bonus = _cards_sent(table)
+    msg, = _cards_sent(table)
     store = ViewStore(SimpleNamespace())
     store.add_dynamic_items(*SCRATCH_ITEMS)
 
@@ -540,15 +563,15 @@ async def test_buttons_dispatch_from_a_raw_message_after_a_restart(table, monkey
         await store.schedule_dynamic_item_call(2, factory, interaction, custom_id, match)
         return interaction
 
-    await _click(base, _card_id(1))
+    await _click(msg, _card_id(1))
     assert table.user["balance"] == 100
-    done = await _click(bonus, _card_id("all"))
+    done = await _click(msg, _card_id("all"))
     assert table.user["balance"] == 500
 
     flip = AsyncMock()
     monkeypatch.setattr("src.gambling.scratch_view.play_flip", flip)
-    bonus.view = done.view
-    await _click(bonus, f"scratchbet:{UID}:{TODAY}:flip:500")
+    msg.view = done.view
+    await _click(msg, f"scratchbet:{UID}:{TODAY}:flip:500")
     assert flip.await_args.args[3] == 500
 
 

@@ -1,12 +1,13 @@
 """The scratchoff messages and their buttons.
 
-A day's cards show as one message per group (src/gambling/scratch_day.py).
-They are Components V2 layouts because only a Section can put a Scratch
-button beside the line that becomes its result; an embed's buttons all sit
-underneath. A V2 message can't carry an embed or go back to one.
+A day's cards show as one message, each group (src/gambling/scratch_day.py)
+under its own heading. It is a Components V2 layout because only a Section
+can put a Scratch button beside the line that becomes its result; an embed's
+buttons all sit underneath. A V2 message can't carry an embed or go back to
+one.
 
-The last message also carries the buttons that act on the whole day: Scratch
-all while cards are left, then the bets and the lottery ticket.
+Under the cards are the buttons that act on the whole day: Scratch all while
+cards are left, then the bets and the lottery ticket.
 
 Every button is a DynamicItem, registered in ScratchoffCog.cog_load, whose
 custom_id names the player and the day. Messages are always rebuilt from the
@@ -32,7 +33,7 @@ from src.economy import _ct_today
 from src.forwarding import button_context, refusal_for
 from src.gambling.flip import play_flip
 from src.gambling.scratch_day import (
-    BONUS, bet_stake, get_day, group_of, last_group, open_cards, revealed, take_stake, winnings,
+    BONUS, GROUPS, bet_stake, day_groups, get_day, group_of, open_cards, revealed, take_stake, winnings,
 )
 from src.gambling.slots import play_slots
 from src.games.race import play_bot_race
@@ -93,7 +94,7 @@ def _can_buy_ticket(uid: int, guild_id: "int | None", channel_id: int, today: st
 
 
 def _day_buttons(uid: int, guild_id: "int | None", channel_id: int, day: dict, todo: list[int]) -> tuple[str, list]:
-    """The last message's button row and the line that introduces it."""
+    """The button row under the cards and the line that introduces it."""
     today = day["day"]
     if todo:
         return "", [ScratchButton(uid, today, "all")] if len(todo) > 1 else []
@@ -108,25 +109,9 @@ def _day_buttons(uid: int, guild_id: "int | None", channel_id: int, day: dict, t
     return text, buttons
 
 
-def build_message(name: str, uid: int, guild_id: "int | None", channel_id: int, day: dict, group: str, *,
-                  show_goal: bool) -> ui.LayoutView:
-    todo = open_cards(uid, day["day"])
-    shown = revealed(day, group)
-    unopened = [i for i in todo if group_of(i) == group]
-    offset = SCRATCHOFF_MAX_DAILY if group == BONUS else 0
-    won = winnings(day, group)
-
-    box = ui.Container(accent_colour=C_GREEN if won > 0 else C_GOLD if unopened else C_RED)
-    reward = day.get("reward")
-    if reward and reward["group"] == group:
-        box.add_item(ui.TextDisplay(f"### 🪙 Daily Reward\n{reward['text']}"))
-        box.add_item(ui.Separator())
-    box.add_item(ui.TextDisplay(f"### {BONUS_TITLE if group == BONUS else BASE_TITLE}"))
-    if show_goal:
-        box.add_item(ui.TextDisplay(f"🎯 **Daily Goal**\n{' '.join(day['goal'])}"))
-        box.add_item(ui.Separator())
-
-    # Neighbouring results share one text block; separate ones are spaced apart.
+def _add_cards(box: ui.Container, uid: int, day: dict, shown: list[int], unopened: list[int], offset: int) -> None:
+    """One group's cards. Neighbouring results share one text block; a card
+    still to scratch is a Section, so its button sits beside it."""
     lines: list[str] = []
     for idx in sorted([*shown, *unopened]):
         if idx in shown:
@@ -141,32 +126,52 @@ def build_message(name: str, uid: int, guild_id: "int | None", channel_id: int, 
     if lines:
         box.add_item(ui.TextDisplay("\n".join(lines)))
 
+
+def build_message(name: str, uid: int, guild_id: "int | None", channel_id: int, day: dict) -> ui.LayoutView:
+    todo = open_cards(uid, day["day"])
+    won = sum(winnings(day, g) for g in GROUPS)
+
+    box = ui.Container(accent_colour=C_GREEN if won > 0 else C_GOLD if todo else C_RED)
+    reward = day.get("reward")
+    if reward:
+        box.add_item(ui.TextDisplay(f"### 🪙 Daily Reward\n{reward['text']}"))
+        box.add_item(ui.Separator())
+    for n, group in enumerate(day_groups(day, todo)):
+        if n:
+            box.add_item(ui.Separator())
+        box.add_item(ui.TextDisplay(f"### {BONUS_TITLE if group == BONUS else BASE_TITLE}"))
+        if n == 0:
+            # One goal for every group's cards, under the first heading.
+            box.add_item(ui.TextDisplay(f"🎯 **Daily Goal**\n{' '.join(day['goal'])}"))
+            box.add_item(ui.Separator())
+        _add_cards(box, uid, day, revealed(day, group), [i for i in todo if group_of(i) == group],
+                   SCRATCHOFF_MAX_DAILY if group == BONUS else 0)
+
     box.add_item(ui.Separator())
     if won > 0:
         summary = f"**{name}** won **{won:,}** 🪙!"
-    elif unopened:
+    elif todo:
         summary = f"**{name}**, scratch each card to see what you won."
     else:
         summary = f"**{name}** didn't win anything."
-    if unopened:
-        summary += f"\nLeft to scratch: {len(unopened)}"
-    if day.get("hint") == group:
+    if todo:
+        summary += f"\nLeft to scratch: {len(todo)}"
+    if day.get("hint"):
         summary += "\n📊 Use `!scratchoffrewards` to see all payouts!"
     box.add_item(ui.TextDisplay(summary))
 
-    if group == last_group(day, todo):
-        text, buttons = _day_buttons(uid, guild_id, channel_id, day, todo)
-        if text:
-            box.add_item(ui.TextDisplay(text))
-        if buttons:
-            row = ui.ActionRow()
-            for button in buttons:
-                row.add_item(button)
-            box.add_item(row)
-        # JSON turns the guild id into a string, so it's stored as one.
-        ticket = day.get("tickets", {}).get(str(guild_id))
-        if ticket:
-            box.add_item(ui.TextDisplay(ticket))
+    text, buttons = _day_buttons(uid, guild_id, channel_id, day, todo)
+    if text:
+        box.add_item(ui.TextDisplay(text))
+    if buttons:
+        row = ui.ActionRow()
+        for button in buttons:
+            row.add_item(button)
+        box.add_item(row)
+    # JSON turns the guild id into a string, so it's stored as one.
+    ticket = day.get("tickets", {}).get(str(guild_id))
+    if ticket:
+        box.add_item(ui.TextDisplay(ticket))
 
     view = ui.LayoutView(timeout=None)
     view.add_item(box)
@@ -180,74 +185,57 @@ def _partial(bot, posted: dict):
     return channel.get_partial_message(posted["message"])
 
 
-async def _edit_posted(bot, author, day: dict, *, skip=()) -> None:
-    """Redraw the day's messages, except the ids in `skip`."""
-    for group, posted in list(day["messages"].items()):
-        if posted["message"] in skip:
-            continue
-        view = build_message(author.display_name, author.id, posted["guild"], posted["channel"], day, group,
-                             show_goal=posted["goal"])
-        try:
-            await _partial(bot, posted).edit(view=view, allowed_mentions=_NO_PINGS)
-        except discord.HTTPException:
-            pass  # deleted, or in an archived thread; the saved cards stand
-
-
 def _release_finished(bot, day: dict) -> None:
-    """Let the dailies channel clean up a finished day's messages, except the
-    big wins."""
-    for group, posted in day["messages"].items():
-        if winnings(day, group) < DAILIES_KEEP_MIN:
-            release_dailies_message(bot, posted["guild"], posted["channel"], posted["message"])
+    """Let the dailies channel clean up a finished day's message, unless it's
+    a big win."""
+    posted = day.get("message")
+    if posted is not None and sum(winnings(day, g) for g in GROUPS) < DAILIES_KEEP_MIN:
+        release_dailies_message(bot, posted["guild"], posted["channel"], posted["message"])
 
 
-async def post_cards(bot, author, channel, guild, day: dict, groups: list[str]) -> None:
-    """Post a message for each of `groups`, replacing any it already had."""
+async def post_cards(bot, author, channel, guild, day: dict) -> None:
+    """Post the day's message, replacing the one it already had."""
     uid = author.id
     gid = guild.id if guild else None
-    new_ids = set()
     async with _lock(uid):
-        for n, group in enumerate(groups):
-            goal = n == 0
-            view = build_message(author.display_name, uid, gid, channel.id, day, group, show_goal=goal)
-            msg = await channel.send(view=view, silent=True, allowed_mentions=_NO_PINGS)
-            replaced = day["messages"].pop(group, None)
-            if msg is not None:
-                day["messages"][group] = {"guild": gid, "channel": channel.id, "message": msg.id, "goal": goal}
-                new_ids.add(msg.id)
-            if open_cards(uid, day["day"]):
-                # Unscratched cards outlive the dailies channel's cleanup.
-                await keep_message_in_dailies_channel(guild, channel, msg)
-            else:
-                await keep_in_dailies_channel(guild, channel, msg, winnings(day, group))
-            if replaced is not None:
-                try:
-                    await _partial(bot, replaced).delete()
-                except discord.HTTPException:
-                    pass  # already gone
-        # An earlier message may have been the one with the day's buttons.
-        await _edit_posted(bot, author, day, skip=new_ids)
-        if not open_cards(uid, day["day"]):
-            _release_finished(bot, day)
+        view = build_message(author.display_name, uid, gid, channel.id, day)
+        msg = await channel.send(view=view, silent=True, allowed_mentions=_NO_PINGS)
+        # A day saved before the groups shared a message has one per group.
+        replaced = [day.pop("message", None), *day.pop("messages", {}).values()]
+        if msg is not None:
+            day["message"] = {"guild": gid, "channel": channel.id, "message": msg.id}
+        if open_cards(uid, day["day"]):
+            # Unscratched cards outlive the dailies channel's cleanup.
+            await keep_message_in_dailies_channel(guild, channel, msg)
+        else:
+            await keep_in_dailies_channel(guild, channel, msg, sum(winnings(day, g) for g in GROUPS))
+        for posted in filter(None, replaced):
+            try:
+                await _partial(bot, posted).delete()
+            except discord.HTTPException:
+                pass  # already gone
     await save_economy(uid=uid)
 
 
-async def redraw(interaction: discord.Interaction, day: dict, group: str) -> None:
-    """Redraw the pressed message, and the day's others once it's finished
-    (that is when the last one gains the bets)."""
+async def redraw(interaction: discord.Interaction, day: dict) -> None:
+    """Redraw the pressed message, and the day's own if this was another copy."""
     author, guild, bot = interaction.user, interaction.guild, interaction.client
     pressed = interaction.message.id
     async with _lock(author.id):
-        posted = day["messages"].get(group)
-        goal = posted["goal"] if posted is not None and posted["message"] == pressed else True
         view = build_message(author.display_name, author.id, guild.id if guild else None,
-                             interaction.channel.id, day, group, show_goal=goal)
+                             interaction.channel.id, day)
         try:
             await interaction.edit_original_response(view=view, allowed_mentions=_NO_PINGS)
         except discord.HTTPException:
             logging.warning("[scratchoff] couldn't redraw message %s", pressed, exc_info=True)
+        posted = day.get("message")
+        if posted is not None and posted["message"] != pressed:
+            view = build_message(author.display_name, author.id, posted["guild"], posted["channel"], day)
+            try:
+                await _partial(bot, posted).edit(view=view, allowed_mentions=_NO_PINGS)
+            except discord.HTTPException:
+                pass  # deleted, or in an archived thread; the saved cards stand
         if not open_cards(author.id, day["day"]):
-            await _edit_posted(bot, author, day, skip=(pressed,))
             _release_finished(bot, day)
 
 
@@ -286,10 +274,6 @@ async def _admit(interaction: discord.Interaction, uid: int, day: str, *names: s
     return day == _ct_today()
 
 
-def _last_group(uid: int, day: dict) -> str:
-    return last_group(day, open_cards(uid, day["day"]))
-
-
 class ScratchButton(ui.DynamicItem[ui.Button],
                     template=r"scratch:(?P<uid>\d+):(?P<day>[\d-]+):(?P<card>\d+|all)"):
     """Reveals and pays one card, or every card left."""
@@ -316,12 +300,11 @@ class ScratchButton(ui.DynamicItem[ui.Button],
         # its first), so a double press or a second copy can't pay twice.
         todo = open_cards(self.uid, self.day)
         picked = todo if self.card == "all" else [i for i in todo if i == int(self.card)]
-        group = _last_group(self.uid, day) if self.card == "all" else group_of(int(self.card))
         if picked:
             await reveal_cards(interaction.client, interaction.user, interaction.channel, interaction.guild,
                                day, picked)
         # Redrawn even when the card was already revealed: this copy is stale.
-        await redraw(interaction, day, group)
+        await redraw(interaction, day)
         if picked:
             await announce_finish(interaction.user, interaction.channel, interaction.guild, day)
 
@@ -356,12 +339,12 @@ class ScratchBetButton(ui.DynamicItem[ui.Button],
         elif balance < stake and self.uid not in state.godmode_users:
             refused = f"That bet is **{stake:,} 🪙** and you have **{balance:,} 🪙**."
         if refused:
-            await redraw(interaction, day, _last_group(self.uid, day))
+            await redraw(interaction, day)
             await interaction.followup.send(refused, ephemeral=True)
             return
         take_stake(day)  # claimed before any await: one bet per stake
         await save_economy(uid=self.uid)
-        await redraw(interaction, day, _last_group(self.uid, day))
+        await redraw(interaction, day)
         if self.kind == "flip":
             await play_flip(member, channel, guild, stake, record_exclude=exclude)
         elif self.kind == "slots":
@@ -404,7 +387,7 @@ class ScratchTicketButton(ui.DynamicItem[ui.Button],
         if line:
             day.setdefault("tickets", {})[str(interaction.guild.id)] = line
             await save_economy(uid=self.uid)
-        await redraw(interaction, day, _last_group(self.uid, day))
+        await redraw(interaction, day)
         if refused:
             await interaction.followup.send(refused, ephemeral=True)
 

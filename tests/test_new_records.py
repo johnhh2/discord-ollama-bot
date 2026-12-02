@@ -7,6 +7,9 @@ Tie-break rules differ per category and are the interesting part:
   - command_streak — an equal value goes to the LOWER user id, which can
     displace a sitting holder.
 """
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 
 import src.state as _state
@@ -34,6 +37,10 @@ class _StubBot:
     def __init__(self):
         self.user = type("U", (), {"id": 999_999_999})()
         self.cogs = {}
+
+    def get_partial_messageable(self, ch_id, *, guild_id=None):
+        # A second play replaces the day's earlier message.
+        return SimpleNamespace(get_partial_message=lambda mid: SimpleNamespace(delete=AsyncMock()))
 
 
 def _record_titles(channel) -> list[str]:

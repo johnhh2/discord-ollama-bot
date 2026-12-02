@@ -10,17 +10,14 @@ restart, or from any copy of its message, and still pay once:
     cards     {"<card index>": {"card", "matches", "payout"}}, revealed only
     stake     daily reward + winnings not yet bet
     prop      property revenue claimed with it, bet only if opted in
-    messages  {group: {"guild", "channel", "message", "goal"}}: where each
-              group is shown (in different servers, possibly: cards are
-              global) and whether it shows the goal
-
-    reward    {"group", "text"}: the daily reward claimed with the cards, and
-              the group whose message shows it
+    message   {"guild", "channel", "message"}: where the day is shown (in
+              any server: cards are global)
+    reward    {"text"}: the daily reward claimed with the cards
     tickets   {guild id: the line saying a ticket was bought there}, once
               the 🎟️ button has been used
 
 Card indexes below SCRATCHOFF_MAX_DAILY are the base cards and the rest come
-from artifacts; each lot is a group with its own message. Everything here is
+from artifacts; each lot is a group with its own heading. Everything here is
 synchronous: a caller that checks `open_cards` and then calls `draw_card`
 with no await between can't reveal a card twice.
 """
@@ -81,7 +78,7 @@ def get_day(uid: int, today: str) -> dict:
     if not day or day["day"] != today:
         day = user["scratch_day"] = {
             "day": today, "goal": _daily_goal(today), "first": user["scratch_used"],
-            "cards": {}, "stake": 0, "prop": 0, "messages": {},
+            "cards": {}, "stake": 0, "prop": 0,
         }
     return day
 
@@ -115,11 +112,6 @@ def winnings(day: dict, group: str) -> int:
 def day_groups(day: dict, todo: list[int]) -> list[str]:
     """The groups that have any card, revealed or not."""
     return [g for g in GROUPS if revealed(day, g) or any(group_of(i) == g for i in todo)]
-
-
-def last_group(day: dict, todo: list[int]) -> str:
-    """The group whose message carries the buttons for the whole day."""
-    return (day_groups(day, todo) or [BASE])[-1]
 
 
 def draw_card(uid: int, day: dict, idx: int) -> bool:

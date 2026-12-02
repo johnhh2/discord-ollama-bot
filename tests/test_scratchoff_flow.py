@@ -20,7 +20,7 @@ from src.gambling.scratch_day import scratchoff_attempts_remaining
 from src.gambling.scratch_view import BASE_TITLE, BONUS_TITLE
 
 from tests.fakes.discord import FakeCtx, FakeMember, FakeGuild, FakeChannel
-from tests.fakes.layout import card_lines, layout_text, layout_title
+from tests.fakes.layout import card_lines, layout_text, layout_title, layout_titles
 
 
 class TestScratchoffAttemptsRemaining:
@@ -306,9 +306,9 @@ async def test_scratch_rig_guaranteed_by_last_card(db, monkeypatch):
     assert 22 not in _state.rigged_scratch
 
 
-# ── Result messages: base cards in one, artifact extras in another ──────────────
+# ── One result message: base and bonus cards under their own headings, artifact extras in another ──────────────
 
-async def _result_embeds(monkeypatch, uid: int, *, used: int = 0, cap: int = 5) -> list:
+async def _result_messages(monkeypatch, uid: int, *, used: int = 0, cap: int = 5) -> list:
     """Play with no matches except a 1-match rig on the day's last card."""
     today = "2026-05-02"
     monkeypatch.setattr("src.gambling.scratchoff._ct_today", lambda: today)
@@ -342,35 +342,32 @@ async def _result_embeds(monkeypatch, uid: int, *, used: int = 0, cap: int = 5) 
     return embeds
 
 
-@pytest.mark.asyncio
-async def test_bonus_cards_get_their_own_embed(db, monkeypatch):
-    base, bonus = await _result_embeds(monkeypatch, 31)
+async def test_bonus_cards_get_their_own_heading_in_the_same_message(db, monkeypatch):
+    msg, = await _result_messages(monkeypatch, 31)
 
-    assert (layout_title(base), layout_title(bonus)) == (BASE_TITLE, BONUS_TITLE)
-    assert _labels(base) == ["Card 1", "Card 2", "Card 3"]
-    assert _labels(bonus) == ["Card 1", "Card 2"]
-    # Dividers set the goal, the one-line results and the summary apart.
-    goal, cards, _summary = layout_text(base).split("\n---\n")
-    assert "Daily Goal" in goal
-    assert cards.splitlines() == _cards([base])
-    # The base message right above already shows the goal.
-    cards, _summary = layout_text(bonus).split("\n---\n")
-    assert cards.splitlines()[1:] == _cards([bonus])
-    assert _cards([base])[0] == "**Card 1:** 🍋 🍋 🍋 🍋 (❌ No matches)"
-    assert _cards([bonus])[-1].endswith("(⭐ 1 Match! +100 🪙)")
-    # Each message totals only its own cards.
-    assert layout_text(base).endswith("**player** didn't win anything.")
-    assert "**player** won **100** 🪙!" in layout_text(bonus)
+    assert layout_titles(msg) == [BASE_TITLE, BONUS_TITLE]
+    assert _labels(msg) == ["Card 1", "Card 2", "Card 3", "Card 1", "Card 2"]
+    # Dividers set the goal, each group's results and the total apart.
+    reward_free = layout_text(msg).split("\n---\n")
+    assert [part.splitlines()[0] for part in reward_free] == [
+        f"### {BASE_TITLE}", "**Card 1:** 🍋 🍋 🍋 🍋 (❌ No matches)", f"### {BONUS_TITLE}", "**player** won **100** 🪙!",
+    ]
+    assert "Daily Goal" in reward_free[0]
+    assert reward_free[2].splitlines()[1:] == card_lines(msg)[3:]
+    assert card_lines(msg)[-1].endswith("(⭐ 1 Match! +100 🪙)")
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("used, cap, expected", [
-    (0, 3, [(BASE_TITLE, ["Card 1", "Card 2", "Card 3"])]),
-    (2, 5, [(BASE_TITLE, ["Card 3"]), (BONUS_TITLE, ["Card 1", "Card 2"])]),
+@pytest.mark.parametrize("used, cap, headings, labels", [
+    (0, 3, [BASE_TITLE], ["Card 1", "Card 2", "Card 3"]),
+    (2, 5, [BASE_TITLE, BONUS_TITLE], ["Card 3", "Card 1", "Card 2"]),
     # A bonus artifact bought after the base cards were used.
-    (3, 4, [(BONUS_TITLE, ["Card 1"])]),
+    (3, 4, [BONUS_TITLE], ["Card 1"]),
 ])
-async def test_goal_is_shown_once_on_the_first_embed(db, monkeypatch, used, cap, expected):
-    embeds = await _result_embeds(monkeypatch, 32, used=used, cap=cap)
-    assert [(layout_title(e), _labels(e)) for e in embeds] == expected
-    assert ["Daily Goal" in layout_text(e) for e in embeds] == [True, False][:len(embeds)]
+async def test_goal_is_shown_once_under_the_first_heading(db, monkeypatch, used, cap, headings, labels):
+    msg, = await _result_messages(monkeypatch, 32, used=used, cap=cap)
+    assert layout_titles(msg) == headings
+    assert _labels(msg) == labels
+    text = layout_text(msg)
+    assert text.count("Daily Goal") == 1
+    assert text.index(f"### {headings[0]}") < text.index("Daily Goal")

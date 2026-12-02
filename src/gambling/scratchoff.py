@@ -26,7 +26,7 @@ from src.guild_config import get_guild_cfg
 from src.config import SCRATCHOFF_MAX_DAILY
 from src.artifacts import scratchoff_daily_cap
 from src.gambling.scratch_day import (
-    SCRATCH_COMMANDS, day_groups, draw_card, get_day, group_of, open_cards,
+    SCRATCH_COMMANDS, day_groups, draw_card, get_day, open_cards,
 )
 from src.gambling.scratch_view import SCRATCH_ITEMS, post_cards
 from src import state, status_manager
@@ -243,8 +243,9 @@ async def play_scratchoffs(bot, author, channel, guild, *, claim=None) -> None:
     run a player's scratchoffs without a commands.Context. `author` must be a
     discord.Member for XP level-up announcements and the Gamblers role grant.
     A caller that claimed the daily passes its `DailyClaim` (src/events.py),
-    which shows at the top of the first message posted and joins the stake
-    the bet buttons offer.
+    which shows at the top of the message and joins the stake the bet buttons
+    offer. Every card of the day is in the one message, which replaces any
+    posted earlier.
     """
     uid = author.id
     await _ensure_user(uid)
@@ -257,12 +258,13 @@ async def play_scratchoffs(bot, author, channel, guild, *, claim=None) -> None:
         day["prop"] += claim.prop_rev
 
     todo = open_cards(uid, today)
-    groups = day_groups(day, todo)
-    if not todo and claim is not None and groups:
-        # The cards were used before the claim: repost the last message so
-        # the claim shows and can still be bet.
-        day["reward"] = {"group": groups[-1], "text": claim.text}
-        await post_cards(bot, author, channel, guild, day, groups[-1:])
+    has_cards = bool(day_groups(day, todo))
+    if claim is not None and has_cards:
+        day["reward"] = {"text": claim.text}
+    if not todo and claim is not None and has_cards:
+        # The cards were used before the claim: repost the message so the
+        # claim shows and can still be bet.
+        await post_cards(bot, author, channel, guild, day)
         return
     if not todo:
         if claim is not None:
@@ -272,20 +274,15 @@ async def play_scratchoffs(bot, author, channel, guild, *, claim=None) -> None:
         await channel.send(embed=emb("🎰 Daily Limit", f"**{author.display_name}** has used all **{cap}** daily scratchoffs.\nCome back tomorrow!", C_GOLD), silent=True)
         return
 
-    # From the first message with a card left, so the last message (the one
-    # with the day's buttons) is always the newest.
-    groups = groups[groups.index(group_of(todo[0])):]
-    if claim is not None:
-        day["reward"] = {"group": groups[0], "text": claim.text}
     if not user.get("scratchoff_seen_rewards", False):
         user["scratchoff_seen_rewards"] = True
-        day["hint"] = groups[0]
+        day["hint"] = True
 
     if not user.get("daily_instant", True):
-        await post_cards(bot, author, channel, guild, day, groups)
+        await post_cards(bot, author, channel, guild, day)
         return
     await reveal_cards(bot, author, channel, guild, day, todo)
-    await post_cards(bot, author, channel, guild, day, groups)
+    await post_cards(bot, author, channel, guild, day)
     await announce_finish(author, channel, guild, day)
 
 

@@ -187,12 +187,13 @@ Coverage: [tests/test_coin_events.py](tests/test_coin_events.py).
 
 - **A card is drawn and paid when it's revealed,** never at posting, so balances and records can't spoil it. Unrevealed cards are unused attempts and expire at 5am.
 - **Check `open_cards` and call `reveal_cards` with no await between.** It draws every card before its first await. Never un-draw one on a later failure, because `add_balance` has already credited the wallet in memory.
-- **One bet per stake.** Flip, slots and race appear only once every card is revealed, on the day's last message. `take_stake` runs before any await, and the custom_id carries the amount, so a changed stake redraws instead of betting. Both 🗓️ and `!scratches` claim the daily through `claim_daily`, which posts nothing: the reward joins the stake and shows at the top of the first scratchoff message (`reward` in the record).
+- **One message per day,** each group of cards (base, artifact bonus) under its own heading. Posting again replaces it, so `day["message"]` is the only copy redrawn.
+- **One bet per stake.** Flip, slots and race appear only once every card is revealed, under the cards. `take_stake` runs before any await, and the custom_id carries the amount, so a changed stake redraws instead of betting. Both 🗓️ and `!scratches` claim the daily through `claim_daily`, which posts nothing: the reward joins the stake and shows at the top of the scratchoff message (`reward` in the record).
 - **`on_message` runs the auto-daily last for `!scratches`** (`is_scratch_command`), so the command claims first and a refused one still pays the reward. New aliases go in `SCRATCH_COMMANDS`.
 - **The lottery ticket button** also waits for every card. It calls `purchase_daily_ticket`, which posts nothing: a purchase becomes the message's last line (`tickets` in the record) and a refusal is private. Only `!lottery` posts the result.
 - **Messages are Components V2,** which can't hold embeds and whose text pings: pass `allowed_mentions` on every send and edit. Build a fresh view per edit, since reusing one can unregister its `DynamicItem`s.
-- **Every press goes through `_admit`** (silenced, owner, day, command gates, game channel), then re-checks state after its await. Saved messages carry their own guild, since one day's can span servers.
-- **Unfinished cards stay on the dailies channel's keep list** until `release_dailies_message` deletes them, its delay after the last reveal.
+- **Every press goes through `_admit`** (silenced, owner, day, command gates, game channel), then re-checks state after its await. The saved message carries its own guild, since a day can move between servers.
+- **Unfinished cards stay on the dailies channel's keep list** until `release_dailies_message` deletes the message, its delay after the last reveal.
 - **⚙️ opens the player's settings** ([src/dailies_settings.py](src/dailies_settings.py)); a pick forwards to `!daily <setting> on|off`. A new one is a `Setting`.
 - **`cfg["dailies_emojis"]` is what the embed was seeded with.** When it differs from `_dailies_emojis`, a refresh updates today's embed in place, so kept results survive.
 
