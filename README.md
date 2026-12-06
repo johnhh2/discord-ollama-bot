@@ -51,7 +51,6 @@ flowchart LR
         subgraph "Bot container (read-only, all caps dropped)"
             B[discord.py bot<br/>110+ commands]
             SF[Stockfish + Maia/lc0<br/>chess engines]
-            YT[yt-dlp<br/>self-updating volume]
             H["/healthz · /metrics · /state<br/>(loopback only)"]
         end
         M[Read-only MCP sidecar<br/>shares the bot's network]
@@ -62,11 +61,6 @@ flowchart LR
         GS[V Rising · Vintage Story]
     end
     A[AI agents on your LAN]
-    subgraph Internet
-        YTS[YouTube]
-        MAS[Vintage Story<br/>master list]
-        NS[NSFW image API]
-    end
     G <--> B
     B -->|streaming completions| O
     B -->|aiomysql pool| DB
@@ -75,9 +69,6 @@ flowchart LR
     B -.->|voice announcements| TTS
     B -.->|RakNet ping · block shop| MC
     B -.->|Steam query · TCP| GS
-    YT -.->|audio for announcements| YTS
-    B -.->|server versions| MAS
-    B -.->|!nsfw| NS
     A -.->|bearer token| M
     M -.->|SELECT-only account| DB
     M -.->|live state| H
@@ -230,7 +221,6 @@ All configuration is via environment variables — see [.env.example](.env.examp
 | `MC_SERVER_NETWORK` / `VRISING_SERVER_NETWORK` / `VINTAGESTORY_SERVER_NETWORK` | `auto` | Whether each game server shares the bot's internet connection: `same`, `remote`, or `auto` to compare addresses |
 | `WYOMING_TTS_HOST` / `WYOMING_TTS_PORT` / `WYOMING_TTS_VOICE` | _(disabled)_ / `10200` / _(server default)_ | A Wyoming text-to-speech server (Piper, for one) as the bot's container sees it. Enables `!adminannounce` and the paid `!shop announce` |
 | `COMPOSE_PROFILES=mcp` + `MCP_BEARER_TOKEN` / `MCP_BIND_IP` / `MCP_DB_USER` / `MCP_DB_PASSWORD` | _(off)_ | The read-only MCP sidecar for AI agents on your LAN — see [botmcp/README.md](botmcp/README.md) |
-| `NSFW_API_URL` / `NSFW_API_KEY` / `NSFW_API_USER_ID` | _(disabled)_ | Credentials for an NSFW image API, enabling `!nsfw`; servers allow it, restrict it to channels or ban tags with `!settings nsfw` |
 
 ## Project structure
 
