@@ -222,3 +222,7 @@ docker-compose.override.yml
 data/
 economy.json
 guild_settings.json
+
+# Research notes and reports
+/research_notes/
+/reports/
