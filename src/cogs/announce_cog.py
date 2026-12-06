@@ -109,7 +109,9 @@ class AnnounceCog(commands.Cog):
         self._owner: dict[int, int] = {}  # guild → who started it; the paid `stop` is theirs (or an admin's)
         self._playing: dict[int, discord.VoiceClient] = {}  # guild → the client mid-clip, for `stop`
         self._stop: set[int] = set()  # guilds whose running announcement was told to stop
-        self._ytdlp_update_at = 0.0  # monotonic time of the last `yt-dlp -U` attempt
+        # Monotonic time of the last `yt-dlp -U`. Not 0.0: monotonic counts from host boot,
+        # so a host up under the retry window would read as "just updated".
+        self._ytdlp_update_at = float("-inf")
 
     async def cog_load(self):
         if self.tts is None:
