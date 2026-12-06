@@ -53,6 +53,40 @@ Without Docker, `pip install -r requirements.txt` and `python main.py`. MariaDB 
 
 ## How it's built
 
+Solid lines are required; dotted lines are optional and switch on with their settings.
+
+```mermaid
+flowchart LR
+    subgraph Discord
+        U[Users] <--> G[Discord Gateway]
+    end
+    subgraph "Your hardware"
+        subgraph "Bot container (read-only, all caps dropped)"
+            B[discord.py bot]
+            SF[Stockfish + Maia/lc0<br/>chess engines]
+            H["/healthz · /metrics · /state<br/>(loopback only)"]
+        end
+        M[Read-only MCP sidecar<br/>shares the bot's network]
+        O[Ollama<br/>local LLM]
+        DB[(MariaDB<br/>migrated at boot)]
+        TTS[Wyoming TTS<br/>e.g. Piper]
+        MC[Minecraft Bedrock<br/>status + SSH console]
+        GS[V Rising · Vintage Story]
+    end
+    A[AI agents on your LAN]
+    G <--> B
+    B -->|streaming completions| O
+    B -->|aiomysql pool| DB
+    B --> SF
+    B --- H
+    B -.->|voice announcements| TTS
+    B -.->|RakNet ping · block shop| MC
+    B -.->|Steam query · TCP| GS
+    A -.->|bearer token| M
+    M -.->|SELECT-only account| DB
+    M -.->|live state| H
+```
+
 - Python 3.10 and discord.py 2.x. State is held in memory and written through to MariaDB.
 - The schema is 90+ numbered SQL migrations, applied at boot, checksummed and forward-only.
 - About 2,900 tests run against an in-memory database and a fake Discord, so `pytest` needs no token, database or Ollama.

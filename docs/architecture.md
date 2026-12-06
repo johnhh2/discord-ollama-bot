@@ -4,39 +4,7 @@ How the bot is put together, for anyone reading or changing the code. [CLAUDE.md
 
 ## Overview
 
-Solid lines are required; dotted lines are optional and switch on with their settings.
-
-```mermaid
-flowchart LR
-    subgraph Discord
-        U[Users] <--> G[Discord Gateway]
-    end
-    subgraph "Your hardware"
-        subgraph "Bot container (read-only, all caps dropped)"
-            B[discord.py bot]
-            SF[Stockfish + Maia/lc0<br/>chess engines]
-            H["/healthz · /metrics · /state<br/>(loopback only)"]
-        end
-        M[Read-only MCP sidecar<br/>shares the bot's network]
-        O[Ollama<br/>local LLM]
-        DB[(MariaDB<br/>migrated at boot)]
-        TTS[Wyoming TTS<br/>e.g. Piper]
-        MC[Minecraft Bedrock<br/>status + SSH console]
-        GS[V Rising · Vintage Story]
-    end
-    A[AI agents on your LAN]
-    G <--> B
-    B -->|streaming completions| O
-    B -->|aiomysql pool| DB
-    B --> SF
-    B --- H
-    B -.->|voice announcements| TTS
-    B -.->|RakNet ping · block shop| MC
-    B -.->|Steam query · TCP| GS
-    A -.->|bearer token| M
-    M -.->|SELECT-only account| DB
-    M -.->|live state| H
-```
+The diagram is in the [README](../README.md#how-its-built).
 
 State is loaded into memory at boot and written through to MariaDB on change. Ollama is a soft dependency: if it's down, `/healthz` reports "degraded" and everything except chat keeps working. Discord and the database are hard dependencies and return 503.
 
