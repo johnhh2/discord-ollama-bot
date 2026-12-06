@@ -1,6 +1,6 @@
 # Deploying from published images
 
-The [quick start](../README.md#quick-start-docker) builds the bot from source. CI also publishes images to GHCR, and you can run those instead.
+The [quick start](../README.md#run-it-yourself) builds the bot from source. CI also publishes images to GHCR, and you can run those instead.
 
 ## Running the published images
 
