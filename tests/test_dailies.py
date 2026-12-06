@@ -677,6 +677,28 @@ async def test_ticket_button_buys_in_every_server_the_player_is_in(db, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_ticket_button_buys_only_here_with_daily_tickets_off(db, monkeypatch):
+    bot, guild, channel, member = await _claim_setup(monkeypatch)
+    _pin_no_natural_matches(monkeypatch)
+    _state.guild_settings["42"]["lottery_channel"] = 600
+    _state.economy["users"]["1"]["balance"] = 5_000
+    _state.economy["users"]["1"]["daily_ticket_everywhere"] = False
+    other = FakeGuild(gid=43, name="g43")
+    other.members.append(FakeMember(uid=1, display_name="player"))
+    _state.guild_settings["43"] = {"lottery_channel": 601}
+    bot.guilds = [guild, other]
+    _add_lottery_cog(bot, monkeypatch)
+    cog = _make_cog(bot)
+
+    await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
+    done = await press(bot, _card_msgs(channel)[-1], member, guild, channel, TICKET)
+
+    assert (await _persistence.load_lottery(42))["players"]["1"] == 1
+    assert "1" not in (await _persistence.load_lottery(43)).get("players", {})
+    assert "Also bought" not in layout_text(done.view)
+
+
+@pytest.mark.asyncio
 async def test_ticket_button_waits_for_every_card_and_refuses_privately(db, monkeypatch):
     bot, guild, channel, member = await _claim_setup(monkeypatch)
     _state.guild_settings["42"]["lottery_channel"] = 600
@@ -1118,7 +1140,7 @@ async def test_gear_opens_settings_without_claiming(db, monkeypatch):
     panel = channel.sent[-1]
     assert "Dailies Settings" in panel.embed.title
     select = panel.view.children[0]
-    assert [o.value for o in select.options] == ["daily instant|off", "daily property|on"]
+    assert [o.value for o in select.options] == ["daily instant|off", "daily property|on", "daily tickets|off"]
     # Taken back off, so clicking it again opens the panel again.
     claim.remove_reaction.assert_awaited_once_with(DAILIES_SETTINGS_EMOJI, member)
 

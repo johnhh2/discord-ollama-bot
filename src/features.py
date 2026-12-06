@@ -103,7 +103,7 @@ COMMAND_FEATURES: dict[str, tuple[str, ...]] = {
     "savings": ("savings",), "save": ("savings",), "deposit": ("savings",), "withdraw": ("savings",),
     "bankheist": ("savings",), "graph savings": ("savings",),
     # assets
-    "assets": ("assets",), "daily property": ("assets",), "shop assets": ("assets",),
+    "assets": ("assets",), "daily property": ("assets",), "daily tickets": ("gambling",), "shop assets": ("assets",),
     "graph assets": ("assets",),
     # shop
     "shop": ("shop",), "effects": ("shop",), "roles": ("shop",), "tax": ("shop",),

@@ -39,6 +39,9 @@ SETTINGS = (
     Setting("daily property", "daily_gamble_property", False, "🏠", "Bet property revenue",
             "Property revenue joins the bet after your scratchoffs.",
             "Property revenue stays out of the bet after your scratchoffs."),
+    Setting("daily tickets", "daily_ticket_everywhere", True, "🎟️", "Tickets in every server",
+            "The lottery ticket button buys in every server you're in, full price each.",
+            "The lottery ticket button buys only in the server you press it in."),
 )
 
 

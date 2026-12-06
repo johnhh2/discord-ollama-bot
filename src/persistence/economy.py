@@ -39,6 +39,7 @@ def _economy_user_row(uid_str: str, u: dict) -> tuple:
         u.get("flip_side"),
         json.dumps(u["scratch_day"]) if u.get("scratch_day") else None,
         bool(u.get("daily_instant", True)),
+        bool(u.get("daily_ticket_everywhere", True)),
     )
 
 
@@ -51,8 +52,9 @@ _ECONOMY_UPSERT_SQL = """INSERT INTO economy_users
      ins_paid_since_claim, ins_lapsed_since_claim, heist_success_day,
      property_theft_day, bail_price, auto_repair, robbed_since_claim,
      investigations_since_claim, arrests_since_claim, auto_repaired_since_claim,
-     targeted_buy_days, insurance_claims, flip_side, scratch_day, daily_instant)
-   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+     targeted_buy_days, insurance_claims, flip_side, scratch_day, daily_instant,
+     daily_ticket_everywhere)
+   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
    ON DUPLICATE KEY UPDATE
      balance=VALUES(balance),
      last_daily=VALUES(last_daily),
@@ -85,7 +87,8 @@ _ECONOMY_UPSERT_SQL = """INSERT INTO economy_users
      insurance_claims=VALUES(insurance_claims),
      flip_side=VALUES(flip_side),
      scratch_day=VALUES(scratch_day),
-     daily_instant=VALUES(daily_instant)"""
+     daily_instant=VALUES(daily_instant),
+     daily_ticket_everywhere=VALUES(daily_ticket_everywhere)"""
 
 
 async def save_economy(uid: int = None):

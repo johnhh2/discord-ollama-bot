@@ -580,7 +580,8 @@ async def test_buttons_dispatch_from_a_raw_message_after_a_restart(table, monkey
 async def test_settings_panel_runs_the_typed_commands(table):
     from src.cogs.economy_cog import EconomyCog
     cog = EconomyCog(bot=table.bot)
-    commands = {"daily instant": cog.cmd_daily_instant, "daily property": cog.cmd_daily_property}
+    commands = {"daily instant": cog.cmd_daily_instant, "daily property": cog.cmd_daily_property,
+                "daily tickets": cog.cmd_daily_tickets}
     for command in commands.values():
         command.cog = cog  # add_cog would
     table.bot.get_command = commands.get
@@ -594,14 +595,16 @@ async def test_settings_panel_runs_the_typed_commands(table):
         response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()), edit_original_response=_edit,
     )
 
-    assert [o.value for o in view.children[0].options] == ["daily instant|on", "daily property|on"]
-    for value in ("daily instant|on", "daily property|on"):
+    picks = ["daily instant|on", "daily property|on", "daily tickets|off"]
+    assert [o.value for o in view.children[0].options] == picks
+    for value in picks:
         view.children[0]._values = [value]
         await view.pick(interaction, *value.split("|"))
 
     assert table.user["daily_instant"] is True and table.user["daily_gamble_property"] is True
-    assert [o.value for o in view.children[0].options] == ["daily instant|off", "daily property|off"]
-    assert shown["embed"].fields[0].name == "🏠 Dailies Bet"
+    assert table.user["daily_ticket_everywhere"] is False
+    assert [o.value for o in view.children[0].options] == ["daily instant|off", "daily property|off", "daily tickets|on"]
+    assert shown["embed"].fields[0].name == "🎟️ Daily Lottery Tickets"
     assert table.channel.sent == []  # replies land in the panel
 
     interaction.user = FakeMember(uid=2)

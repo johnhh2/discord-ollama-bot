@@ -588,6 +588,27 @@ class EconomyCog(commands.Cog):
             )
         await ctx.send(embed=emb("🎫 Instant Scratchoffs", body, C_GREEN))
 
+    @cmd_daily.command(name="tickets",
+                       help="Choose whether the lottery ticket button under your scratchoffs buys in every server or just this one",
+                       usage="[on|off]")
+    async def cmd_daily_tickets(self, ctx: commands.Context, setting: str = None):
+        from src.cogs.lottery_cog import DAILY_TICKET_PRICE
+        enabled = await self._set_daily_flag(ctx, setting, "daily_ticket_everywhere", True)
+        if enabled is None:
+            return
+        if enabled:
+            body = (
+                "The 🎟️ button under your scratchoffs now buys today's lottery ticket in **every server** "
+                f"you share with the bot (the default), **{DAILY_TICKET_PRICE:,} 🪙** each. "
+                "`!daily tickets off` buys only in the server you press it in."
+            )
+        else:
+            body = (
+                "The 🎟️ button under your scratchoffs now buys today's lottery ticket **only in the server "
+                f"you press it in**, for **{DAILY_TICKET_PRICE:,} 🪙**. `!daily tickets on` buys in every server."
+            )
+        await ctx.send(embed=emb("🎟️ Daily Lottery Tickets", body, C_GREEN))
+
 
     @commands.hybrid_command(name="balance", aliases=["bal", "b", "!", "$", "wallet"],
                              description="Show your wallet balance, or another user's",

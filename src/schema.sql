@@ -1903,3 +1903,8 @@ ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS flip_side VARCHAR(5) NULL;
 -- daily_instant is !daily instant: reveal every card at once (the default).
 ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS scratch_day TEXT NULL;
 ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS daily_instant BOOLEAN NOT NULL DEFAULT TRUE;
+
+-- ── 0095_daily_ticket_everywhere.sql ──
+-- 0095: !daily tickets: the scratchoff 🎟️ button buys today's lottery ticket
+-- in every server the player shares with the bot, not just the one pressed in.
+ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS daily_ticket_everywhere BOOLEAN NOT NULL DEFAULT TRUE;

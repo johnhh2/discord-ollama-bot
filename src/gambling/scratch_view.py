@@ -384,7 +384,9 @@ class ScratchTicketButton(ui.DynamicItem[ui.Button],
             line, embed = await lottery.purchase_daily_ticket(interaction.user, interaction.guild)
             if line is None:
                 refused = f"**{embed.title}**\n{embed.description}"
-            elsewhere = await lottery.purchase_daily_tickets_elsewhere(interaction.user, interaction.guild)
+            everywhere = state.economy["users"].get(str(self.uid), {}).get("daily_ticket_everywhere", True)
+            elsewhere = (await lottery.purchase_daily_tickets_elsewhere(interaction.user, interaction.guild)
+                         if everywhere else [])
             if elsewhere:
                 names = ", ".join(f"**{n}**" for n in elsewhere)
                 prior = line or day.get("tickets", {}).get(str(interaction.guild.id))
