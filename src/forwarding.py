@@ -15,7 +15,7 @@ from discord.ext import commands
 from discord.ext.commands.view import StringView
 
 from src.features import disabled_feature_for
-from src.permissions import permitted_for
+from src.permissions import is_silenced, permitted_for
 
 
 class CapturingContext:
@@ -44,13 +44,14 @@ class CapturingContext:
 
 
 def refusal_for(ctx, command, *, invoked_with: str | None = None, level: bool = True) -> str | None:
-    """Why the invoker may not run `command` here, or None. The permission
-    tier, the feature switch and (when `level`) the level lock — the gates
-    `process_commands` applies and a direct callback call doesn't."""
+    """Why the invoker may not run `command` here, or None. The blocklist,
+    the permission tier, the feature switch and (when `level`) the level
+    lock — the gates `process_commands` applies and a direct callback call
+    doesn't."""
     name = command.qualified_name
-    if not permitted_for(ctx, name):
-        return "❌ You can't use that command."
     gid = ctx.guild.id if ctx.guild else None
+    if is_silenced(ctx.author.id, gid) or not permitted_for(ctx, name):
+        return "❌ You can't use that command."
     feature = disabled_feature_for(name, gid)
     if feature is not None:
         return f"🚫 That needs **{feature.label}**, which is off in this server."

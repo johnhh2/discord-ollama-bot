@@ -14,6 +14,7 @@ import discord
 from discord import ui
 
 from src.forwarding import button_context, forward, refusal_for
+from src.permissions import is_silenced
 from src.settings_views import Field, FormModal
 
 WALLET_TIMEOUT = 300.0
@@ -38,6 +39,10 @@ class WalletView(ui.View):
                                       (Field("user", "Who?", kind="users"), Field("amount", "Amount", placeholder="500", max_length=12))))
         if shop:
             self.add_item(_ShopButton())
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        # The card is public and any member may press it; see CLAUDE.md: Blocklist.
+        return not is_silenced(interaction.user.id, interaction.guild_id)
 
     async def run(self, interaction: discord.Interaction, command, args: tuple, *, content: str) -> None:
         """Run `command` as the clicker, refuse privately, then redraw the card."""

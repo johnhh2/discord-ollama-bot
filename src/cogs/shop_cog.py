@@ -447,9 +447,9 @@ class ShopCog(commands.Cog):
             return "That item isn't available right now."
         ctx.command = command
         ctx.invoked_with = invoked_with or command.name
-        if not command_permitted(ctx):
-            return "❌ You can't use that command."
         gid = ctx.guild.id if ctx.guild else None
+        if is_silenced(ctx.author.id, gid) or not command_permitted(ctx):
+            return "❌ You can't use that command."
         feature = disabled_feature_for(command.qualified_name, gid)
         if feature is not None:
             return f"🚫 That needs **{feature.label}**, which is off in this server."

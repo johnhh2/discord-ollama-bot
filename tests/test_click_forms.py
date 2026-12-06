@@ -308,6 +308,35 @@ async def test_wallet_buttons_run_the_command_for_the_clicker_and_redraw():
     assert who == 3 and args[0].id == 7 and args[1] == "500"
 
 
+@pytest.mark.parametrize("ban", ["global", "guild"])
+async def test_wallet_buttons_ignore_a_silenced_clicker(ban):
+    bot, commands = _fake_bot("pay")
+    cog = SimpleNamespace(bot=bot, cmd_pay=commands["pay"])
+
+    async def _render():
+        return _economy_cog.emb("card", "", 0)
+    view = WalletView(cog, render=_render, pay=True)
+    guild = FakeGuild(gid=GID)
+    guild.members.append(FakeMember(7))
+    press = _interaction(uid=3, guild=guild, channel=SimpleNamespace(id=1, _state=None))
+    press.guild_id = GID
+    assert await view.interaction_check(press) is True
+    if ban == "global":
+        _state.global_blocklist[3] = {"reason": None, "banned_by": 2, "banned_at": None}
+    else:
+        _state.blocklist[(GID, 3)] = {"reason": None, "banned_by": 2, "banned_at": None}
+    try:
+        assert await view.interaction_check(press) is False
+        # A modal opened before the ban is refused at submit too.
+        submit = _interaction(uid=3, guild=guild, channel=SimpleNamespace(id=1, _state=None))
+        await view._pay(submit, {"user": [7], "amount": "all"})
+        assert "❌" in submit.response.send_message.await_args.args[0]
+        assert commands["pay"].cog.calls == []
+    finally:
+        _state.global_blocklist.pop(3, None)
+        _state.blocklist.pop((GID, 3), None)
+
+
 # ── chess pickers ────────────────────────────────────────────────────────────
 
 async def test_chess_view_bare_offers_recent_games_then_replays_the_pick(db, monkeypatch):
