@@ -8,15 +8,39 @@
 
 A Discord bot that runs entirely on your own hardware: chat with a local [Ollama](https://ollama.com) LLM — no API keys, no per-token costs, no data leaving your network — plus a full virtual economy, casino games, a chess engine that plays like a human, a shop that spends coins on real Discord effects, and a tiered permission system. Backed by MariaDB, deployed with Docker.
 
-**110+ commands · 2,500+ tests · more test code than source code · zero external AI services**
+**110+ commands · 2,900+ tests · more test code than source code · zero external AI services**
 
 <!-- TODO: demo GIF or screenshot here — a short clip of !ask streaming + a !slots spin sells this better than any text. -->
+
+**Contents:** [Why](#why-this-exists) · [Engineering highlights](#engineering-highlights) · [Architecture](#architecture) · [Features](#features) · [Quick start](#quick-start-docker) · [Configuration](#configuration) · [Project structure](#project-structure) · [Tests](#running-the-tests)
 
 ## Why this exists
 
 Most AI Discord bots are thin wrappers around a paid API. This one talks to an Ollama instance on your LAN, streams responses as they generate, and throttles concurrent generations with a global semaphore so one GPU can serve a whole server. Everything else — the economy, games, and moderation — works even when the LLM is down (the health endpoint reports "degraded", not dead).
 
-## How it runs
+## Engineering highlights
+
+The part of the README for people reading this as a portfolio piece. About 1,000 commits since April 2026, deployed continuously to a live community the whole time.
+
+**More test code than source code.** ~52k lines of source, ~56k lines of tests, 2,900+ test functions. The suite runs against an in-memory SQLite double that speaks the production MariaDB dialect through a translation layer ([tests/fakes/db.py](tests/fakes/db.py)) and a fake `discord` module — so `pytest` needs no token, no database server, and no Ollama, and finishes fast enough to run on every commit.
+
+**Boot-time schema migrations.** 94 numbered SQL files with per-file sha256 checksums, applied forward-only against a production database; the runner refuses to boot on gaps, duplicates, or edited history ([src/migrations.py](src/migrations.py)). The test fake builds its schema from the same migration files, so a migration that only works on MariaDB fails in CI before it ever reaches production. Optional paired `.down.sql` files give operators explicit reverts.
+
+**Concurrency discipline.** Discord users can fire the same command from multiple devices before the first invocation finishes. Every gated command follows a documented claim-synchronously-roll-back-on-failure pattern, and the test suite includes interleaving regression tests that force event-loop yields inside the race window to prove the fix.
+
+**A read-only MCP server for AI agents.** An optional sidecar ([botmcp/](botmcp/)) gives agents like Claude Code nineteen fixed, read-only tools over the database and the bot's live state, so bug reports and balance disputes get checked against production instead of guessed at. It runs as its own container with a SELECT-only database account and a bearer token, and withholds everything users typed, display names and every credential. Its column allowlist is checked against the live schema in CI, so a new table can't leak until someone classifies it.
+
+**Its own outages aren't the servers' outages.** When the bot's internet connection drops, the game servers it monitors look down too. A connection watchdog ([src/connection.py](src/connection.py)) sets those polls aside, then posts one "connection restored" summary for the servers that share the bot's network instead of a burst of false offline alerts.
+
+**Defense in depth in CI.** Every push runs seven gates: `ruff` lint, `gitleaks` full-history secret scan, `bandit` security lint, `pip-audit --strict` against a hash-pinned lockfile, the full test suite, a container build, and a Trivy image scan ([ci.yml](.github/workflows/ci.yml)). CI then publishes the exact images Trivy scanned, and a `v*` tag rolls them out through a branch Portainer polls, so the server needs no inbound ports ([deploying](docs/deploying.md)).
+
+**Hardened runtime on modest hardware.** The container runs with a read-only filesystem, all capabilities dropped, `no-new-privileges`, and a 512 MB memory cap. Production is a Celeron NAS with no AVX, so lc0 (the chess engine behind Maia) is built from source pinned to `x86-64-v2`, and the build fails if an upgrade brings back `-march=native`. A loopback-only `/healthz` distinguishes hard dependencies (Discord, DB → 503) from soft ones (Ollama → 200 "degraded"), and `/metrics` exports Prometheus text format.
+
+**Discord's own outages are a hiccup, not a bug.** Every reply and DM retries a 503 from Discord's edge on a short schedule ([src/discord_retry.py](src/discord_retry.py)); one that survives the retries logs a warning and asks the user to try again instead of filing a bug report against whatever command was replying.
+
+## Architecture
+
+Everything runs on your own hardware. Solid lines are required; dotted lines are optional and switch on with their env vars.
 
 ```mermaid
 flowchart LR
@@ -26,20 +50,40 @@ flowchart LR
     subgraph "Your hardware"
         subgraph "Bot container (read-only, all caps dropped)"
             B[discord.py bot<br/>110+ commands]
-            H["/healthz + /metrics<br/>(loopback only)"]
+            SF[Stockfish + Maia/lc0<br/>chess engines]
+            YT[yt-dlp<br/>self-updating volume]
+            H["/healthz · /metrics · /state<br/>(loopback only)"]
         end
-        O[Ollama<br/>local LLM on GPU]
+        M[Read-only MCP sidecar<br/>shares the bot's network]
+        O[Ollama<br/>local LLM]
         DB[(MariaDB<br/>schema-migrated at boot)]
-        SF[Stockfish + Maia/lc0<br/>chess engines]
-        MC[Minecraft Bedrock server<br/>optional]
+        TTS[Wyoming TTS<br/>e.g. Piper]
+        MC[Minecraft Bedrock<br/>status + SSH console]
+        GS[V Rising · Vintage Story]
+    end
+    A[AI agents on your LAN]
+    subgraph Internet
+        YTS[YouTube]
+        MAS[Vintage Story<br/>master list]
+        NS[NSFW image API]
     end
     G <--> B
     B -->|streaming completions| O
     B -->|aiomysql pool| DB
     B --> SF
-    B -.->|RakNet UDP ping| MC
-    B -.-> H
+    B --- H
+    B -.->|voice announcements| TTS
+    B -.->|RakNet ping · block shop| MC
+    B -.->|Steam query · TCP| GS
+    YT -.->|audio for announcements| YTS
+    B -.->|server versions| MAS
+    B -.->|!nsfw| NS
+    A -.->|bearer token| M
+    M -.->|SELECT-only account| DB
+    M -.->|live state| H
 ```
+
+Images are built and scanned in GitHub Actions, published to GHCR, and rolled out by a Portainer stack polling the `deploy` branch ([deploying](docs/deploying.md)).
 
 ## Features
 
@@ -86,7 +130,7 @@ Coins buy actual Discord effects: nicknames, role creation/colors, channel renam
 - `!hangman` (~7.5k-word list, rarity-weighted payouts), `!ttt`, `!c4`, `!race` (multiplayer with a shared pot, or `!race @Bot [amount]` — a coin flip with a track, playable with no coins at all), `!puzzle`
 - Chess, hangman, tic-tac-toe and Connect 4 each play out in their own thread under the channel they were started from; the thread is renamed with the result (`👑 X won against Y`) and closed when the game ends
 - Per-guild XP and levels (`!lvl`, `!levels`, `!profile`) with commands unlocked as you climb: savings at 3, roles at 5, `!steal` at 10, `!mug` at 13, `!bankheist` at 15, channels at 20, the pricier property tiers at 15–25
-- An idle RPG (`!idle join <class>`) in the spirit of the IRC classic: characters level up on a timer while their player is online, and there is nothing else to do. Characters wander a shared 500×500 map (`!idle map`) — or walk to a town on purpose with `!idle travel` — fight whoever they bump into and the monsters of whatever region they're crossing (after sizzlorox's Idle-RPG-Bot), and walk it on journey quests. The game has its own gold — earned by playing, spent at town markets (`!idle shop` near a town, health potions included — drunk on their own when a fight goes badly; characters also trade on their own when they walk into one), bet on duels and at the towns' gambling tables (after sizzlorox's bot: characters gamble on their own in town, capped per visit), and never exchangeable with the bot's coins. Items, battles, godsends, quests, nine alignments, a daily duel and prestige all happen on their own; each character's story unfolds in its own thread. Every subcommand also works bare (`!map`, `!travel`, `!status`, `!store` for the market); a bare `!idle` opens one panel — your sheet and the map on top, a page dropdown for the town, the road, your character, the realm and the rules, the page's actions as buttons, and every reply shown in place — the help card carries a topic menu and a Join button, and a character's feed thread accepts only the game's commands. Enabled per server with `!settings channel idle #channel`; `!settings idle-enroll on` quietly gives every member with a bot role a character to claim later, without a single ping. Every few days a world event rolls in — a blood moon, an invasion, a storm over one region, a power hour — and `!idle bless` spends one player's gold on an hour's speed for everyone, the game's one cooperative act. Towns hand out hunts (or you take one off the board with `!idle hunt`), and a traveller keeps to a town a quarter of an hour on arrival; kills fill a loot bag that a market empties and a death loses; titles, once earned, are kept. Sharing a voice channel with someone runs you 10% faster. A pinned standings board and `!lb idle` rank the server, `!settings idle-pace` picks the lively default or the IRC classic's odds, and `!idle rules` / `!idle lore` explain the world
+- A side-quest idle RPG (`!idle`) in the spirit of the IRC classic: characters level, wander a shared map and fight on their own while you're online, with a gold economy that never touches the bot's coins
 
 ### ⛏️ Minecraft server status
 - `!mc` (aliases `!minecraft`, `!mcstatus`) — live Bedrock server status over a RakNet UDP ping: player count, latency, version, server name, gamemode
@@ -112,10 +156,10 @@ Coins buy actual Discord effects: nicknames, role creation/colors, channel renam
 
 ### 🔌 Read-only MCP server for your agents
 
-An optional sidecar ([botmcp/](botmcp/)) exposes the database and the bot's live state to AI agents (Claude Code, for one) over the Model Context Protocol — nineteen fixed, read-only tools and a schema resource, nothing that can write. It runs as its own container with a SELECT-only database account and a bearer token, binds to one LAN address, and withholds everything users typed, display names and every credential by design; the allowlist is checked against the live schema in CI, so a new table can't leak until someone classifies it.
+An optional sidecar lets AI agents on your LAN, Claude Code for one, query the database and the bot's live state over the Model Context Protocol, with nothing that can write. See [Engineering highlights](#engineering-highlights) and [botmcp/README.md](botmcp/README.md).
 
 ### 🛡️ Moderation & administration
-- Three-tier permission system (`everyone` / `server_admin` / `bot_admin`) declared in one JSON file, with per-guild user overrides via `!setperm`
+- Four-tier permission system (`everyone` / `server_admin` / `bot_admin` / `global_admin`) declared in one JSON file, with per-guild user overrides via `!setperm`. Overrides can't reach `global_admin`, so commands whose effects outlive a guild (balances, godmode, global bans) stay with the owners in `BOT_ADMIN_IDS`
 - A `hidden` flag makes sensitive admin commands invisible to unauthorized users — denied silently, no error message
 - Per-server feature switches: the economy (and its extensions — gambling, savings, assets, the shop and artifacts) and the AI can each be turned off with `!settings features`. Off means off — the commands refuse, the menus stop listing them, the passive bits (shop effects, @mention replies, the dailies buttons, the lottery draw) stop too. On joining a server the bot asks these as a short set of button questions any admin can answer; `!settings setup` asks them again
 - An optional bot-wide interest curve: a bot admin picks Small (2-9 players), Medium (10-99 players) or Large (100+ players) with `!settings interest`, optionally starting partway along it, and savings interest and property revenue start high and fall over time, in every server.
@@ -132,7 +176,12 @@ An optional sidecar ([botmcp/](botmcp/)) exposes the database and the bot's live
 
 ## Quick start (Docker)
 
-You need: a [Discord bot token](https://discord.com/developers/applications) with all three privileged gateway intents switched on (Bot → Presence, Server Members, Message Content — login fails without them), a MariaDB database (empty is fine), and [Ollama](https://ollama.com) running on the host or another machine on your LAN.
+You need:
+
+- A [Discord bot token](https://discord.com/developers/applications) with all three privileged gateway intents switched on (Bot → Presence, Server Members, Message Content). Login fails without them.
+- A MariaDB database. Empty is fine.
+- [Ollama](https://ollama.com) on the host or another machine on your LAN. The default `dolphin3:8b` is a ~5 GB download, and a GPU with that much VRAM keeps replies quick.
+- A Docker host for the bot itself. It needs little: production runs on a low-power Celeron NAS.
 
 ```bash
 git clone https://github.com/johnhh2/discord-ollama-bot.git
@@ -144,30 +193,7 @@ docker compose logs -f
 
 That's it — there is no manual schema step. The bot applies versioned, checksummed [SQL migrations](migrations/) at boot, so a fresh database is initialized automatically and upgrades ship with the code.
 
-### Running the published images
-
-The steps above build the bot from source. To run the images CI publishes instead, add the second Compose file (Docker Compose 2.24.4 or newer):
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.images.yml up -d
-```
-
-`:latest` is the newest release, so there must be at least one. Set `IMAGE_TAG` (for example `v1.2.0` or `sha-abc1234`) to pin or roll back. Rolling back the image doesn't undo database migrations.
-
-**Auto-updating with Portainer.** On a stack deployed from this Git repository:
-
-1. Add `docker-compose.images.yml` as an additional compose path.
-2. Set the repository reference to `refs/heads/deploy`.
-3. Turn on GitOps updates with polling.
-
-If the GHCR packages are private, make them public or add a GHCR login under Portainer's registries. To go back to building from source, undo steps 1 and 2.
-
-**Releasing.** Push the commit to `main`, then tag it:
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+To run the images CI publishes instead of building from source, auto-update through Portainer, or cut a release, see [docs/deploying.md](docs/deploying.md).
 
 ### Running locally (without Docker)
 
@@ -206,31 +232,6 @@ All configuration is via environment variables — see [.env.example](.env.examp
 | `COMPOSE_PROFILES=mcp` + `MCP_BEARER_TOKEN` / `MCP_BIND_IP` / `MCP_DB_USER` / `MCP_DB_PASSWORD` | _(off)_ | The read-only MCP sidecar for AI agents on your LAN — see [botmcp/README.md](botmcp/README.md) |
 | `NSFW_API_URL` / `NSFW_API_KEY` / `NSFW_API_USER_ID` | _(disabled)_ | Credentials for an NSFW image API, enabling `!nsfw`; servers allow it, restrict it to channels or ban tags with `!settings nsfw` |
 
-## Engineering highlights
-
-The part of the README for people reading this as a portfolio piece.
-
-**More test code than source code.** ~44k lines of source, ~48k lines of tests, 2,500+ test functions. The suite runs against an in-memory SQLite double that speaks the production MariaDB dialect through a translation layer ([tests/fakes/db.py](tests/fakes/db.py)) and a fake `discord` module — so `pytest` needs no token, no database server, and no Ollama, and finishes fast enough to run on every commit.
-
-**Boot-time schema migrations.** Numbered SQL files with per-file sha256 checksums; the runner refuses to boot on gaps, duplicates, or edited history ([src/migrations.py](src/migrations.py)). The test fake builds its schema from the same migration files, so a migration that only works on MariaDB fails in CI before it ever reaches production. Optional paired `.down.sql` files give operators explicit reverts.
-
-**Concurrency discipline.** Discord users can fire the same command from multiple devices before the first invocation finishes. Every gated command follows a documented claim-synchronously-roll-back-on-failure pattern, and the test suite includes interleaving regression tests that force event-loop yields inside the race window to prove the fix.
-
-**Defense in depth in CI.** Every push runs seven gates: `ruff` lint, `gitleaks` full-history secret scan, `bandit` security lint, `pip-audit --strict` against a hash-pinned lockfile, the full test suite, a container build, and a Trivy image scan ([ci.yml](.github/workflows/ci.yml)).
-
-**Hardened runtime.** The container runs with a read-only filesystem, all capabilities dropped, `no-new-privileges`, and a 512 MB memory cap. A loopback-only `/healthz` distinguishes hard dependencies (Discord, DB → 503) from soft ones (Ollama → 200 "degraded"), and `/metrics` exports Prometheus text format.
-
-**Discord's own outages are a hiccup, not a bug.** Every reply and DM retries a 503 from Discord's edge on a short schedule ([src/discord_retry.py](src/discord_retry.py)); one that survives the retries logs a warning and asks the user to try again instead of filing a bug report against whatever command was replying.
-
-**Real production deploys.** Every push to `main` that passes CI publishes the exact images Trivy scanned to GHCR, tagged by commit. A `v*` tag makes them `:latest` and moves the `deploy` branch, which a Portainer stack can poll to pull and restart, so the server needs no inbound ports ([how to deploy from images](#running-the-published-images)).
-
-```mermaid
-flowchart LR
-    C[push to main] --> CI[GitHub Actions<br/>7 CI gates] --> R[(GHCR images<br/>sha-commit)]
-    T[push v* tag] --> CI
-    R -->|v* tag only| L[version + latest tags] --> D[deploy branch moves] --> N[Portainer polls it<br/>pulls and restarts]
-```
-
 ## Project structure
 
 ```
@@ -248,12 +249,13 @@ src/
 ├── state.py           # In-memory caches loaded at startup
 ├── idlerpg.py         # Idle RPG rules as pure functions (every roll takes an rng)
 ├── panel.py, *_hub.py # Button panels; every click forwards to the typed command
-├── cogs/              # 21 command groups (admin, ai, economy, shop, idle, minecraft, …)
+├── cogs/              # 23 command groups (admin, ai, economy, shop, idle, minecraft, …)
 ├── games/             # Chess (+ engines), blackjack, hangman, ttt/c4, race
 └── gambling/          # Slots, flip, scratchoff
 migrations/            # Numbered SQL migrations — the schema's source of truth
 botmcp/                # Read-only MCP sidecar: its own image, SELECT-only DB account, bearer token
-tests/                 # 2,500+ tests, in-memory DB fake, fake discord module
+tests/                 # 2,900+ tests, in-memory DB fake, fake discord module
+scripts/               # Schema regeneration, MCP grants, idle RPG balance simulation
 ```
 
 For a visual of how the features depend on each other (economy as the hub, the gates every command passes through, which games open threads), open [docs/feature-map.html](docs/feature-map.html) in a browser. It is an interactive dependency map built from the real import graph: hover a node to see what it uses and what uses it.
@@ -263,6 +265,16 @@ For a visual of how the features depend on each other (economy as the hub, the g
 ```bash
 pip install pytest pytest-asyncio
 pytest            # no token, DB server, or Ollama required
+```
+
+To run CI's other gates locally too (gitleaks and Trivy are separate binaries):
+
+```bash
+pip install ruff bandit pip-audit
+ruff check src/ tests/
+bandit -r src/ --severity-level medium
+pip-audit -r requirements.lock --strict $(grep -v '^#' .pip-audit-ignore | sed 's/^/--ignore-vuln /')
+gitleaks detect --source . --redact --exit-code 1
 ```
 
 Notable suites: concurrency races ([tests/test_economy_flows.py](tests/test_economy_flows.py), [tests/test_shop.py](tests/test_shop.py)), migration ordering and checksums ([tests/test_migrations.py](tests/test_migrations.py)), downtime recovery for missed scheduled events ([tests/test_downtime.py](tests/test_downtime.py)), chess engine integration ([tests/test_chess_bot.py](tests/test_chess_bot.py)), and Minecraft monitor flap suppression ([tests/test_minecraft.py](tests/test_minecraft.py)).
