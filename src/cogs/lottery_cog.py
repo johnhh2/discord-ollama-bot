@@ -445,6 +445,30 @@ class LotteryCog(commands.Cog):
             C_GREEN,
         )
 
+    async def purchase_daily_tickets_elsewhere(self, member, guild) -> list[str]:
+        """`purchase_daily_ticket` in every other server `member` shares with
+        the bot, for the 🎟️ button under finished scratchoffs. Returns the
+        names of the servers where a ticket was bought.
+
+        Skips what `refusal_for` would refuse there (blocklist, gambling
+        switch, level lock); purchase_daily_ticket's own refusals pass silently.
+        """
+        from src.level_unlocks import is_locked_for
+        from src.permissions import is_silenced
+        bought = []
+        for other in list(getattr(self.bot, "guilds", ())):
+            if other.id == guild.id or is_silenced(member.id, other.id):
+                continue
+            there = other.get_member(member.id)
+            if there is None or not feature_enabled(other.id, "gambling"):
+                continue
+            if is_locked_for("lottery", member.id, other.id) is not None:
+                continue
+            line, _embed = await self.purchase_daily_ticket(there, other)
+            if line is not None:
+                bought.append(other.name)
+        return bought
+
     async def award_chess_tickets(self, guild, uid: int, bot_elo: "int | None" = None) -> int:
         """Free monthly lottery tickets for a chess win in `guild`, topping
         the winner up to the win's ceiling (chess_ticket_ceiling) within the

@@ -645,6 +645,38 @@ async def test_ticket_button_adds_a_last_line_and_posts_nothing(db, monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_ticket_button_buys_in_every_server_the_player_is_in(db, monkeypatch):
+    from src.features import set_feature
+    bot, guild, channel, member = await _claim_setup(monkeypatch)
+    _pin_no_natural_matches(monkeypatch)
+    _state.guild_settings["42"]["lottery_channel"] = 600
+    _state.economy["users"]["1"]["balance"] = 5_000
+    other, off, absent, no_lottery = (FakeGuild(gid=g, name=f"g{g}") for g in (43, 44, 45, 46))
+    for g in (other, off, no_lottery):
+        g.members.append(FakeMember(uid=1, display_name="player"))
+    for g in (other, off, absent):
+        _state.guild_settings[str(g.id)] = {"lottery_channel": 601}
+    _state.guild_settings["46"] = {}
+    set_feature(44, "gambling", False)
+    bot.guilds = [guild, other, off, absent, no_lottery]
+    _add_lottery_cog(bot, monkeypatch)
+    cog = _make_cog(bot)
+
+    await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
+    done = await press(bot, _card_msgs(channel)[-1], member, guild, channel, TICKET)
+
+    assert done.told is None
+    assert (await _persistence.load_lottery(42))["players"]["1"] == 1
+    assert (await _persistence.load_lottery(43))["players"]["1"] == 1
+    for gid in (44, 45, 46):
+        assert "1" not in (await _persistence.load_lottery(gid)).get("players", {})
+    assert _state.economy["users"]["1"]["balance"] == 5_000 + DAILY_REWARD - 2 * DAILY_TICKET_PRICE
+    lines = layout_text(done.view).splitlines()
+    assert lines[-2].startswith("🎟️ Bought today's lottery ticket")
+    assert lines[-1] == "🎟️ Also bought today's ticket in **g43**"
+
+
+@pytest.mark.asyncio
 async def test_ticket_button_waits_for_every_card_and_refuses_privately(db, monkeypatch):
     bot, guild, channel, member = await _claim_setup(monkeypatch)
     _state.guild_settings["42"]["lottery_channel"] = 600
