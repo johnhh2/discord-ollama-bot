@@ -190,6 +190,7 @@ def _games(cfg: dict, *, bot_admin: bool = False) -> list[Item]:
     scope = cfg.get("leaderboard_default_scope", "global")
     pace = cfg.get("idle_pace") or "lively"
     enroll = bool(cfg.get("idle_enroll"))
+    chess_clean = bool(cfg.get("chess_clean"))
     mc_shop = bool(cfg.get("mc_shop"))
     mc_joins = cfg.get("mc_join_notices", True)
     vr_joins = cfg.get("vrising_join_notices", True)
@@ -208,6 +209,8 @@ def _games(cfg: dict, *, bot_admin: bool = False) -> list[Item]:
              method="settings_idle_pace", args=("classic" if pace == "lively" else "lively",)),
         Item(key="idle-enroll", label="⚔️ Idle RPG auto-enroll — characters for members with my roles", value=_on(enroll),
              method="settings_idle_enroll", args=("off" if enroll else "on",)),
+        Item(key="chess-clean", label="♟️ Chess auto-clean — only live games and a quick-play menu stay", value=_on(chess_clean),
+             method="settings_chess_clean", args=("off" if chess_clean else "on",)),
         Item(key="mc-shop", label="⛏️ Minecraft block shop — sell ores, buy building blocks for 🟫", value=_on(mc_shop),
              method="settings_minecraft_shop", args=("off" if mc_shop else "on",)),
         Item(key="mc-joins", label="⛏️ Minecraft join notices — player joined/left posts", value=_on(mc_joins),

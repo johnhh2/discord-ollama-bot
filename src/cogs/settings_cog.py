@@ -415,6 +415,43 @@ class SettingsCog(commands.Cog):
         await set_rate_curve(None if mode == OFF else mode, days_in)
         await ctx.send(embed=emb("📈 Interest Curve", f"Every server now runs on **{curve_status()}**.", C_GREEN))
 
+    # ── !settings chess-clean ─────────────────────────────────────────────────
+    @cmd_settings.command(name="chess-clean", help="Make the chess channels self-cleaning: only live games and a quick-play menu stay (off by default)",
+                          usage="[on|off]")
+    @requires_perm
+    async def settings_chess_clean(self, ctx: commands.Context, choice: str = None):
+        if ctx.guild is None:
+            await ctx.send(embed=emb("❌", "Settings are only available in servers.", C_RED))
+            return
+        from src.games.chess_lobby import CHESS_CLEAN_TTL, refresh_chess_channels
+        cfg = get_guild_cfg(ctx.guild.id)
+        usage = "`!settings chess-clean on|off`"
+        what = (
+            f"Keeps the chess channels clear: anything posted there is deleted after {int(CHESS_CLEAN_TTL // 60)} minutes, "
+            "except games still being played, and a quick-play menu at the top starts a game against the bot "
+            "or a player, or explains move notation. Applies to the channels set with `!settings channel chess`."
+        )
+        if choice is None:
+            choice = await self._on_off_choice(ctx, title="♟️ Chess Auto-Clean", what=what, current=bool(cfg.get("chess_clean")), usage=usage)
+            if choice is None:
+                return
+        if choice.lower() not in ("on", "off"):
+            await ctx.send(embed=emb("♟️ Chess Auto-Clean", f"Usage: {usage}\n\n{what}", C_GREY))
+            return
+        on = choice.lower() == "on"
+        if on and not cfg.get("chess_channels"):
+            await ctx.send(embed=emb("♟️ Chess Auto-Clean", "Set the chess channels first with `!settings channel chess`.", C_RED))
+            return
+        cfg["chess_clean"] = on
+        await save_guild_settings()
+        await refresh_chess_channels(self.bot, ctx.guild.id)
+        if on:
+            names = " ".join(f"<#{cid}>" for cid in cfg["chess_channels"])
+            text = f"{names} now clean themselves, with a quick-play menu at the top."
+        else:
+            text = "Chess channels are no longer cleaned, and the quick-play menu is gone."
+        await ctx.send(embed=emb("♟️ Chess Auto-Clean", text, C_GREEN))
+
     # ── !settings minecraft-shop ──────────────────────────────────────────────
     @cmd_settings.command(name="minecraft-shop", help="Switch the Minecraft block shop on or off for this server (off by default)",
                           usage="[on|off]")
@@ -1300,15 +1337,19 @@ class SettingsCog(commands.Cog):
         chosen = await self._channel_choice(ctx, args, title="♟️ Chess Channels", current=cfg.get("chess_channels"), multi=True)
         if chosen is None:
             return
+        from src.games.chess_lobby import refresh_chess_channels
         if not chosen:
             cfg["chess_channels"] = []
             await save_guild_settings()
+            await refresh_chess_channels(self.bot, ctx.guild.id)
             await ctx.send(embed=emb("♟️ Chess Channels", "Chess channel restriction removed — all channels allowed.", C_GREEN))
         else:
             cfg["chess_channels"] = [c.id for c in chosen]
             await save_guild_settings()
+            await refresh_chess_channels(self.bot, ctx.guild.id)
             names = " ".join(c.mention for c in chosen)
-            await ctx.send(embed=emb("♟️ Chess Channels", f"Chess restricted to: {names}", C_GREEN))
+            clean = " They clean themselves (`!settings chess-clean`)." if cfg.get("chess_clean") else ""
+            await ctx.send(embed=emb("♟️ Chess Channels", f"Chess restricted to: {names}{clean}", C_GREEN))
 
     # ── !settings channel lottery ─────────────────────────────────────────────
     @cmd_settings_channel.command(name="lottery", help="Set the channel where the monthly lottery runs, or clear it to disable the lottery",

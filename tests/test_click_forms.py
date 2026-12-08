@@ -585,7 +585,7 @@ async def test_bare_chess_has_bot_challenge_and_shop_buttons(db):
     await cog.cmd_chess.callback(cog, ctx)
     view = ctx.sent_views[-1]
     assert [b.label for b in view.children] == ["Play the bot", "Challenge a player", "Chess shop",
-                                                "Inventory", "Replay a game", "Game PGN"]
+                                                "Inventory", "Replay a game", "Game PGN", "Notation"]
     guild = FakeGuild(gid=GID)
     guild.members.append(FakeMember(7))
 
@@ -599,7 +599,7 @@ async def test_bare_chess_has_bot_challenge_and_shop_buttons(db):
 
 
 async def test_chess_challenge_hands_the_opponent_over_as_a_mention():
-    from src.games.chess import _challenge
+    from src.games.chess_lobby import _challenge
     guild = FakeGuild(gid=GID)
     opponent = FakeMember(7)
     guild.members.append(opponent)

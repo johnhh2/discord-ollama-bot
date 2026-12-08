@@ -18,7 +18,7 @@ from src.helpers import (
     _delete_after, send_ephemeral, announce_record, parse_int_amount,
 )
 from src.confirm_view import confirm_prompt
-from src.command_menu import Action, Call, member as picked_member, send_with_menu
+from src.command_menu import Action, Call, send_with_menu
 from src.settings_views import Field, pick_from_list
 from src.persistence.chess import load_recent_chess_reports
 from src.config import EPHEMERAL_DELETE_AFTER
@@ -43,6 +43,10 @@ from src.games.game_threads import (
     _refuse_in_thread, _try_create_game_thread, _close_game_thread,
 )
 from src.games import chess_engine, chess_render, chess_bot, chess_analysis
+from src.games.chess_lobby import (
+    QuickPlayView, challenge_action, clean_channel_ids, notation_embed, notation_links_view,
+    play_bot_action, refresh_chess_channels, sweep_later,
+)
 from src.games.bot_chess_rewards import (
     award_bot_defeat, rank_badges, RECORD_CATEGORY as _BOT_CHESS_RECORD,
     RANK_MAX_EMOJI, RANK_TOTAL_EMOJI, chess_elo_balance, chess_ranks,
@@ -592,32 +596,12 @@ class _BonusListButton(discord.ui.Button):
         )
 
 
-def _challenge(values: dict, guild) -> "Call | str":
-    opponent = picked_member(guild, values)
-    if opponent is None:
-        return "Pick someone in this server."
-    wager = values.get("wager") or ""
-    args = (opponent.mention, wager) if wager else (opponent.mention,)
-    # `!chess` reads the opponent off ctx.message.mentions.
-    return Call(args=args, mentions=(opponent,), content=f"!chess {' '.join(args)}")
-
-
 def _chess_menu() -> list[Action]:
     """The bare `!chess` card's buttons: each runs the typed `!chess …` /
     `!chessbot …` for the presser."""
-    elo_hint = f"{chess_bot.ELO_MIN}–{chess_bot.ELO_MAX}; empty shows your ladder"
     return [
-        Action(label="Play the bot", emoji="🤖", command="chessbot", style=discord.ButtonStyle.primary,
-               title="Play the chess bot",
-               fields=(Field("elo", "Bot Elo (optional)", required=False, max_length=4, description=elo_hint),),
-               build=lambda v, g: Call(args=(v["elo"],) if v.get("elo") else (),
-                                       content=f"!chessbot {v.get('elo') or ''}".strip())),
-        Action(label="Challenge a player", emoji="⚔️", command="chess", style=discord.ButtonStyle.primary,
-               title="Challenge a player",
-               fields=(Field("user", "Opponent", kind="users"),
-                       Field("wager", "Wager (optional)", required=False, max_length=12,
-                             placeholder="e.g. 500 or 2.5k; empty for a friendly")),
-               build=_challenge),
+        play_bot_action(),
+        challenge_action(),
         Action(label="Chess shop", emoji="🛒", command="chess", style=discord.ButtonStyle.success,
                build=lambda v, g: Call(args=("shop",), content="!chess shop")),
         Action(label="Inventory", emoji="🎒", command="chess", row=1,
@@ -626,6 +610,8 @@ def _chess_menu() -> list[Action]:
                build=lambda v, g: Call(args=("view",), content="!chess view")),
         Action(label="Game PGN", emoji="📄", command="chess", row=1,
                build=lambda v, g: Call(args=("pgn",), content="!chess pgn")),
+        Action(label="Notation", emoji="📖", command="chess", row=1,
+               build=lambda v, g: Call(args=("notation",), content="!chess notation")),
     ]
 
 
@@ -655,6 +641,10 @@ class ChessCog(commands.Cog):
         # like HangmanCog's cooldown dict.
         self._bot_chess_day_by_uid: dict[int, str] = {}
 
+    async def cog_load(self):
+        # One persistent view serves every clean channel's menu, old ones too.
+        self.bot.add_view(QuickPlayView(self.bot))
+
     async def resume_pending_bot_turns(self):
         """Schedule the bot's reply in every loaded game where it's the bot's
         turn. Called from on_ready after init_db_state so games that were
@@ -683,7 +673,7 @@ class ChessCog(commands.Cog):
     # ── !chess: dispatch on subcommand ──────────────────────────────────────
     @commands.command(name="chess",
                       help="Open the chess menu; challenge a user for a wager, play the bot, replay past games or equip cosmetics",
-                      usage="[@opponent [wager] | @Bot <elo> | view [id] | pgn [id] | shop [buy <item>] | inventory | <set or color> | help]")
+                      usage="[@opponent [wager] | @Bot <elo> | view [id] | pgn [id] | shop [buy <item>] | inventory | <set or color> | notation | help]")
     async def cmd_chess(self, ctx: commands.Context, *args):
         if args and args[0].lower() == "view":
             await self._cmd_view(ctx, args[1:])
@@ -693,6 +683,9 @@ class ChessCog(commands.Cog):
             return
         if args and args[0].lower() in ("help", "?"):
             await self._cmd_help(ctx)
+            return
+        if args and args[0].lower() == "notation":
+            await ctx.send(embed=notation_embed(), view=notation_links_view())
             return
         if args and args[0].lower() in ("inventory", "inv"):
             await self._cmd_inventory(ctx)
@@ -1530,7 +1523,8 @@ class ChessCog(commands.Cog):
             "`!chess <name>` — Equip an owned piece set or board color (e.g. `!chess wood`, `!chess blue`).\n"
             "\n"
             "**Notation**\n"
-            "SAN (`Nf3`, `O-O`, `Qxh4#`) or UCI (`g1f3`, `e1g1`, `d8h4`). Both work everywhere."
+            "SAN (`Nf3`, `O-O`, `Qxh4#`) or UCI (`g1f3`, `e1g1`, `d8h4`). Both work everywhere. "
+            "`!chess notation` links guides to reading and writing it."
         )
 
         async def _ephemeral(c, **kwargs):
@@ -1683,6 +1677,27 @@ class ChessCog(commands.Cog):
         except Exception as e:
             logging.error(f"chess delete_chess_game (thread delete) failed: {e}", exc_info=True)
         logging.info(f"chess: cancelled game in deleted thread {thread.id}")
+
+    # ── self-cleaning chess channels (src/games/chess_lobby.py) ─────────────
+    @commands.Cog.listener()
+    async def on_ready(self):
+        # on_ready re-fires on reconnects; the refresh is idempotent.
+        import src.persistence as _pkg
+        await _pkg.init_done.wait()
+        for gid_str, cfg in list(state.guild_settings.items()):
+            if clean_channel_ids(cfg):
+                try:
+                    await refresh_chess_channels(self.bot, int(gid_str))
+                except Exception:
+                    logging.exception("[chess-clean] refresh failed for guild %s", gid_str)
+
+    @commands.Cog.listener("on_message")
+    async def sweep_clean_channel(self, message: discord.Message):
+        if message.guild is None:
+            return
+        cfg = state.guild_settings.get(str(message.guild.id))
+        if cfg and message.channel.id in clean_channel_ids(cfg):
+            asyncio.create_task(sweep_later(message))
 
     # ── bare-move listener: accept `e4` as shorthand for `!move e4` ──────────
     @commands.Cog.listener()

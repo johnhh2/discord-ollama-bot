@@ -46,6 +46,7 @@ class Action:
     row: int = 0
     level: bool = True                 # apply the level lock (refusal_for)
     once: bool = False                 # the first press that isn't refused removes the row
+    custom_id: str | None = None       # set for a persistent view's buttons
 
 
 def member(guild, values: dict, key: str = "user"):
@@ -111,7 +112,8 @@ class CommandMenu(ui.View):
 
 class _ActionButton(ui.Button):
     def __init__(self, action: Action):
-        super().__init__(label=action.label, emoji=action.emoji, style=action.style, row=action.row)
+        kwargs = {"custom_id": action.custom_id} if action.custom_id else {}
+        super().__init__(label=action.label, emoji=action.emoji, style=action.style, row=action.row, **kwargs)
         self.action = action
 
     async def callback(self, interaction: discord.Interaction):

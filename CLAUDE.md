@@ -347,6 +347,17 @@ Each match runs in a public thread; use the helpers in `src/games/game_threads.p
 
 Coverage: [tests/test_game_threads.py](tests/test_game_threads.py) and the "Game threads" block of `test_chess.py`.
 
+## Self-cleaning chess channels (!settings chess-clean)
+
+Off by default. It cleans only the explicit `chess_channels`, never the `game_channels` fallback, which hosts other games. Code: [src/games/chess_lobby.py](src/games/chess_lobby.py).
+
+- **`verdict` is the one keep rule,** used by both the purge and the per-message sweep: the menu stays, and so does everything while a game is keyed by the channel itself (an invite, a thread-less board) plus the thread notice of every live game thread. A new game type that keys state by channel or thread goes in `_game_dicts`.
+- **Decided at deletion time,** and kept messages are checked again every `CHESS_CLEAN_TTL`, since the menu's id is recorded after its MESSAGE_CREATE arrives.
+- **The quick-play menu is one persistent `QuickPlayView`** registered in `ChessCog.cog_load`; never change its `custom_id`s, or old menus stop answering. Its game buttons forward to `!chessbot` / `!chess`; Notation help answers privately and has the typed form `!chess notation`.
+- **`refresh_chess_channels` runs on boot, on the setting and on every chess-channel change,** and removes the menu where cleaning stopped.
+
+Coverage: [tests/test_chess_lobby.py](tests/test_chess_lobby.py).
+
 ## Gambling threads (!session)
 
 `!session` opens a public thread registered in `state.gambling_threads` (table `gambling_threads`). Logic is in `src/gambling/session.py`.

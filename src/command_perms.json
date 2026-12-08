@@ -82,6 +82,7 @@
   "mc shop":      {"tier": "everyone",    "hidden": false},
   "mc buy":       {"tier": "everyone",    "hidden": false},
   "mc sell":      {"tier": "everyone",    "hidden": false},
+  "settings chess-clean": {"tier": "server_admin", "hidden": false},
   "settings minecraft-shop": {"tier": "server_admin", "hidden": false},
   "settings minecraft-joins": {"tier": "server_admin", "hidden": false},
   "settings vrising-joins": {"tier": "server_admin", "hidden": false},
