@@ -10,7 +10,11 @@ FROM python:3.12-slim@sha256:09f7da3bc104798d0afb40bc08d23ab2da20a76130cec1f2ef1
 WORKDIR /app
 # The base image is pinned by digest, so `upgrade` is what brings in Debian's
 # security fixes between bumps — CI's Trivy scan fails on the stale ones.
-RUN apt-get update \
+# CI passes APT_CACHE_BUST so a persistent runner doesn't reuse an old apt
+# layer while keeping builder cached.
+ARG APT_CACHE_BUST=""
+RUN : "${APT_CACHE_BUST}" \
+ && apt-get update \
  && apt-get upgrade -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /install /usr/local

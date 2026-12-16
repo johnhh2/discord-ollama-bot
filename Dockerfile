@@ -43,7 +43,11 @@ WORKDIR /app
 # files attached to it.
 # The base image is pinned by digest, so `upgrade` is what brings in Debian's
 # security fixes between bumps — CI's Trivy scan fails on the stale ones.
-RUN apt-get update \
+# CI passes APT_CACHE_BUST so a persistent runner doesn't reuse an old apt
+# layer while keeping builder, lc0-builder and tools cached.
+ARG APT_CACHE_BUST=""
+RUN : "${APT_CACHE_BUST}" \
+ && apt-get update \
  && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends libcairo2 stockfish libopenblas0 libopus0 ffmpeg \
  && rm -rf /var/lib/apt/lists/*
