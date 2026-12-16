@@ -25,13 +25,15 @@ from src.economy import add_balance, add_guild_house, _ensure_user, get_balance,
 from src.properties import (
     PROPERTIES, PROPERTIES_BY_ID, PROPERTY_SALE_FEE_PCT, max_owned, released_properties,
     PROPERTY_UPGRADES, PROPERTY_SECURITY_UPGRADES, SECURITY_MIN_TIER, PROPERTY_BANK_BUYBACK_PCT,
-    UPGRADE_TYPES, live_upgrade_types, upgrade_types_for,
+    live_upgrade_types, upgrade_types_for, has_upgrade, can_buy_upgrade,
+    GAMBLE_MIN_PCT, GAMBLE_MAX_PCT, GAMBLE_NAME, gamble_cost, gamble_outcome, roll_gamble, sale_row,
     find_property, owned_properties, owned_property_count,
     portfolio_value, portfolio_daily_revenue, accrual_cap,
     pending_property_revenue, property_value, property_daily_revenue,
     bank_buyback_offer,
 )
 from src.artifacts import property_upgrade_cost
+from src.features import feature_enabled
 from src.rate_curves import property_pct_text
 from src.confirm_view import confirm_choice, confirm_prompt, confirm_purchase
 from src.persistence import save_economy, save_property_owner, delete_property_owner, try_set_record
@@ -42,6 +44,55 @@ from src import property_theft, state
 
 def _owner_row(pid: str) -> dict | None:
     return state.property_owners.get(pid)
+
+
+def gambling_here(guild) -> bool:
+    """Whether the gamble upgrade is on sale here (always in DMs)."""
+    return feature_enabled(guild.id if guild else None, "gambling")
+
+
+def _pct(p: int) -> str:
+    return f"+{p}%" if p >= 0 else f"−{-p}%"
+
+
+# Type words players can type; "marketing" and "campaign" name the gamble.
+_TYPE_WORDS = {"revenue": "revenue", "security": "security",
+               "marketing": "gamble", "campaign": "gamble", "gamble": "gamble"}
+_TYPE_TITLES = {"revenue": "Revenue", "security": "Security", "gamble": GAMBLE_NAME}
+
+
+def gamble_label(pct: int) -> str:
+    """The asset card's word for a roll: 🏚️ **Devastated** (−82%)."""
+    emoji, label, _ = gamble_outcome(pct)
+    return f"{emoji} **{label}** ({_pct(pct)})"
+
+
+def gamble_headline(pct: int) -> str:
+    """The upgrade info's and result's headline for a roll."""
+    emoji, _, headline = gamble_outcome(pct)
+    return f'{emoji} *"{headline}"* ({_pct(pct)})'
+
+
+def gamble_warning(pid: str, row: dict) -> str:
+    """The gamble's risk notice. Embed text can't be coloured, so a diff block
+    shows the downside red on desktop; the warning signs and bold disclaimer
+    carry it on mobile, which doesn't colour code."""
+    low = property_daily_revenue(pid, {**row, "gamble_pct": GAMBLE_MIN_PCT}, current=True)
+    high = property_daily_revenue(pid, {**row, "gamble_pct": GAMBLE_MAX_PCT}, current=True)
+    now = property_daily_revenue(pid, row, current=True)
+    return (
+        "```diff\n"
+        f"- ⚠️ RISK: revenue can DROP by up to {-GAMBLE_MIN_PCT}% of base, to {low:,}/day\n"
+        f"+ or rise by up to {GAMBLE_MAX_PCT}% of base, to {high:,}/day\n"
+        "```"
+        f"⚠️ **The outcome is random and can be NEGATIVE or POSITIVE: anywhere from {_pct(GAMBLE_MIN_PCT)} "
+        f"to {_pct(GAMBLE_MAX_PCT)} of base revenue, so {low:,} to {high:,} 🪙/day (now {now:,}). "
+        "A bad roll lowers your income until you re-roll or sell.** ⚠️\n"
+        + (f"This **replaces** your current roll of **{_pct(row['gamble_pct'])}**, and the new one can be worse.\n"
+           if has_upgrade(row, "gamble") else "")
+        + f"No refunds. Run it again to re-roll, unless you hit {_pct(GAMBLE_MAX_PCT)}. It adds nothing to the "
+        "property's value and is lost when the property is sold, to a player or the bank."
+    )
 
 
 def _fmt_prop(p: dict, row: dict = None) -> str:
@@ -69,6 +120,7 @@ def buyable_properties(uid: int, tier: int | None = None) -> list[tuple[str, str
             detail = f"{p['cost']:,} coins"
         elif row.get("list_price"):
             detail = f"Listed at {row['list_price']:,} coins"
+            row = sale_row(row)
         else:
             continue
         detail += f" • {property_daily_revenue(p['id'], row, current=True):,}/day • Tier {p['tier']}"
@@ -135,11 +187,13 @@ class AssetsCog(commands.Cog):
             listed = f" • 🏷️ listed at **{row['list_price']:,} 🪙**" if row.get("list_price") else ""
             if property_theft.is_damaged(row):
                 listed += " • 🔧 damaged"
-            # One upgrade per type on sale — (n/n) means all bought.
-            # Upgrade names/costs live in `!assets upgrade`, not here.
+            # One deed-bound upgrade per type on sale — (n/n) means all bought;
+            # the campaign shows as its label. Names/costs live in `!assets upgrade`.
             kinds = upgrade_types_for(pid)
-            built = sum(1 for k in kinds if row.get(self._UPGRADE_FLAGS[k]))
+            built = sum(1 for k in kinds if has_upgrade(row, k))
             up_count = f"({built}/{len(kinds)})"
+            if has_upgrade(row, "gamble"):
+                up_count += " " + gamble_label(row["gamble_pct"])
             lines.append(
                 f"{_fmt_prop(p, row)} {up_count} — {property_value(pid, row):,} 🪙 • "
                 f"{property_daily_revenue(pid, row, current=True):,} 🪙/day{listed}"
@@ -178,6 +232,13 @@ class AssetsCog(commands.Cog):
         ]
         if "security" in upgrade_types_for(pid):
             lines.append(f"**Security:** {self._upgrade_line(member.id, pid, row, 'security')[0]}")
+        gambling = gambling_here(getattr(member, "guild", None))
+        if has_upgrade(row, "gamble"):
+            reroll = (" · re-roll with `!assets upgrade marketing`" if gambling and can_buy_upgrade(row, "gamble")
+                      else "")
+            lines.append(f"**{GAMBLE_NAME}:** {gamble_label(row['gamble_pct'])} of base revenue, lost if sold{reroll}")
+        elif gambling:
+            lines.append(f"**{GAMBLE_NAME}:** {self._upgrade_line(member.id, pid, row, 'gamble')[0]}")
         lines.append(f"**Market:** {listing}")
         if property_theft.is_damaged(row):
             covered, share = property_theft.repair_split(row)
@@ -214,7 +275,7 @@ class AssetsCog(commands.Cog):
             entries = tiers.setdefault(p["tier"], [])
             row = _owner_row(p["id"])
             label = f"{p['emoji']} **{p['name']}**"
-            rev = property_daily_revenue(p["id"], row, current=True)
+            rev = property_daily_revenue(p["id"], row and sale_row(row), current=True)
             if row is None:
                 entry = f"{label} — **{p['cost']:,} 🪙** • {rev:,} 🪙/day"
                 if lvl < p["level"]:
@@ -322,7 +383,7 @@ class AssetsCog(commands.Cog):
         # Claim the deed synchronously, then charge; roll back on failure.
         row = {
             "owner_id": uid, "acquired_at": now, "list_price": None, "listed_at": None,
-            "upgraded": False, "secured": False, "custom_name": None,
+            "upgraded": False, "secured": False, "gamble_pct": None, "custom_name": None,
         }
         state.property_owners[pid] = row
         if not await shop_charge(ctx, uid, cost):
@@ -343,11 +404,14 @@ class AssetsCog(commands.Cog):
         price = int(row["list_price"])
         seller_id = int(row["owner_id"])
         upgraded_note = " (⭐ upgraded)" if row.get("upgraded") else ""
+        gamble_note = (f"\n🎲 The seller's {GAMBLE_NAME.lower()} stays with them; that figure is without it."
+                       if has_upgrade(row, "gamble") else "")
         if not await confirm_purchase(
             ctx, title="🏘️ Buy Property",
             description=(
                 f"Buy {_fmt_prop(prop, row)}{upgraded_note} from <@{seller_id}>.\n"
-                f"It earns **{property_daily_revenue(pid, row, current=True):,} 🪙/day**, banked with your daily claim."
+                f"It earns **{property_daily_revenue(pid, sale_row(row), current=True):,} 🪙/day**, "
+                f"banked with your daily claim.{gamble_note}"
             ),
             cost=price, payer=ctx.author,
         ):
@@ -366,10 +430,11 @@ class AssetsCog(commands.Cog):
             ))
             return
         prior = dict(row)
-        # Claim the deed synchronously (transfer + delist; the upgrade and
-        # custom name travel with the business), then charge the buyer;
-        # restore the seller's row if the charge fails.
-        row.update(owner_id=uid, acquired_at=now, list_price=None, listed_at=None)
+        # Claim the deed synchronously (transfer + delist; the deed-bound
+        # upgrades and custom name travel with the business, the gamble
+        # doesn't), then charge the buyer; restore the seller's row if the
+        # charge fails.
+        row.update(owner_id=uid, acquired_at=now, list_price=None, listed_at=None, gamble_pct=None)
         if not await shop_charge(ctx, uid, price, cost_label=f"{price:,}"):
             row.update(prior)
             return
@@ -448,6 +513,8 @@ class AssetsCog(commands.Cog):
         # guaranteed exit with no market fee. Declining lists as normal.
         value = property_value(pid, row)
         offer = bank_buyback_offer(pid, row)
+        gamble_note = (f"\n🎲 Your {GAMBLE_NAME.lower()} ({_pct(row['gamble_pct'])}) is lost when it sells."
+                       if has_upgrade(row, "gamble") else "")
         if int(price) <= value * PROPERTY_BANK_BUYBACK_PCT // 100:
             accepted = await confirm_prompt(
                 ctx,
@@ -456,7 +523,7 @@ class AssetsCog(commands.Cog):
                     f"You're listing {_fmt_prop(prop, row)} at **{price:,} 🪙** — at or below "
                     f"**{PROPERTY_BANK_BUYBACK_PCT}%** of its **{value:,} 🪙** value.\n"
                     f"The bank offers **{offer:,} 🪙** ({PROPERTY_BANK_BUYBACK_PCT}% of value) "
-                    "to buy it back instantly, no market fee.\n\n"
+                    f"to buy it back instantly, no market fee.{gamble_note}\n\n"
                     "**Confirm** to sell to the bank now • **Cancel** to list on the market instead."
                 ),
                 payer=ctx.author,
@@ -498,7 +565,7 @@ class AssetsCog(commands.Cog):
             "🏷️ Listed For Sale",
             f"{_fmt_prop(prop, row)} is now listed at **{price:,} 🪙** on the cross-server market.\n"
             f"You'll receive **{price - fee:,} 🪙** after the {PROPERTY_SALE_FEE_PCT}% market fee. "
-            "It keeps earning revenue for you until it sells.",
+            f"It keeps earning revenue for you until it sells.{gamble_note}",
             C_GREEN,
         ))
 
@@ -531,15 +598,17 @@ class AssetsCog(commands.Cog):
         await ctx.send(embed=emb("🏷️ Unlisted", f"{_fmt_prop(prop, row)} is no longer for sale.", C_GREEN))
 
     # ── !assets upgrade ───────────────────────────────────────────────────
-    # Two upgrade types (UPGRADE_TYPES): revenue (PROPERTY_UPGRADES, the row's
-    # `upgraded` flag) and security (PROPERTY_SECURITY_UPGRADES, `secured`),
-    # unsold while SECURITY_UPGRADES_LIVE is False. A type word picks one;
+    # Three upgrade types (UPGRADE_TYPES): revenue (PROPERTY_UPGRADES, the
+    # row's `upgraded` flag), security (PROPERTY_SECURITY_UPGRADES, `secured`),
+    # unsold while SECURITY_UPGRADES_LIVE is False, and the gamble
+    # (`gamble_pct`), sold only where gambling is on. A type word picks one;
     # without it, the one the deed still lacks, or a button per type when it
-    # lacks both.
-    _UPGRADE_FLAGS = {"revenue": "upgraded", "security": "secured"}
+    # lacks several.
 
     @staticmethod
     def _upgrade_full_cost(pid: str, kind: str) -> int:
+        if kind == "gamble":
+            return gamble_cost(pid)
         return PROPERTY_UPGRADES[pid][1] if kind == "revenue" else PROPERTY_SECURITY_UPGRADES[pid]
 
     @staticmethod
@@ -553,15 +622,27 @@ class AssetsCog(commands.Cog):
             f"You have: 📋 {have}"
         )
 
-    def _upgrade_line(self, uid: int, pid: str, row: dict, kind: str) -> tuple[str, bool]:
+    def _upgrade_line(self, uid: int, pid: str, row: dict, kind: str, *, gambling: bool = True) -> tuple[str, bool]:
         """One upgrade's status line for the listing, and whether the price
-        shown is artifact-discounted."""
+        shown is artifact-discounted. Without `gambling` a rolled gamble shows
+        no re-roll offer."""
         full = self._upgrade_full_cost(pid, kind)
         if kind == "revenue":
             up_name, _, up_boost = PROPERTY_UPGRADES[pid]
             if row.get("upgraded"):
                 return f"⭐ **{up_name}** owned (+{up_boost}% revenue)", False
             what = f"**{up_name}**: {{price}} for +{up_boost}% revenue"
+        elif kind == "gamble":
+            rolled = (f"{gamble_headline(row['gamble_pct'])} of base revenue, lost if sold"
+                      if has_upgrade(row, "gamble") else "")
+            if not can_buy_upgrade(row, "gamble"):
+                return f"{rolled}, the best roll", False
+            if not gambling:
+                return rolled, False
+            what = (f"⚠️ 🎲 **{'Re-run it' if rolled else GAMBLE_NAME}**: {{price}}, **a random {_pct(GAMBLE_MIN_PCT)} "
+                    f"to {_pct(GAMBLE_MAX_PCT)} of base revenue — it can LOWER your income** ⚠️")
+            if rolled:
+                what = f"{rolled} · {what}"
         else:
             if row.get("secured"):
                 return "🛡️ **Security** installed", False
@@ -572,7 +653,7 @@ class AssetsCog(commands.Cog):
 
     @cmd_assets.command(name="upgrade", aliases=["upgrades"],
                         help="See your properties' upgrades, or buy one for the named property",
-                        usage="[revenue|security] [property name]")
+                        usage="[revenue|security|marketing] [property name]")
     async def assets_upgrade(self, ctx: commands.Context, *, name: str = None):
         uid = ctx.author.id
         kind = None
@@ -580,12 +661,20 @@ class AssetsCog(commands.Cog):
         # text is itself a property's name (a business renamed "Security").
         if name and find_property(name) is None:
             words = name.split()
-            if words and words[0].lower() in UPGRADE_TYPES:
-                kind = words.pop(0).lower()
-            elif words and words[-1].lower() in UPGRADE_TYPES:
-                kind = words.pop().lower()
+            if words and words[0].lower() in _TYPE_WORDS:
+                kind = _TYPE_WORDS[words.pop(0).lower()]
+            elif words and words[-1].lower() in _TYPE_WORDS:
+                kind = _TYPE_WORDS[words.pop().lower()]
             name = " ".join(words) or None
-        if kind is not None and kind not in live_upgrade_types():
+        gambling = gambling_here(ctx.guild)
+        if kind == "gamble" and not gambling:
+            await ctx.send(embed=emb(
+                f"🎲 {GAMBLE_NAME}",
+                f"Gambling is off in this server, so the {GAMBLE_NAME.lower()} isn't on sale here.",
+                C_GOLD,
+            ))
+            return
+        if kind not in (None, "gamble") and kind not in live_upgrade_types():
             await ctx.send(embed=emb(
                 "🛡️ Security Upgrades",
                 "Security upgrades go on sale when property theft arrives.",
@@ -605,7 +694,7 @@ class AssetsCog(commands.Cog):
         if row is None or row["owner_id"] != uid:
             await ctx.send(embed=emb("❌ Not Yours", f"You don't own {_fmt_prop(prop)}.", C_RED))
             return
-        if kind is not None and kind not in upgrade_types_for(pid):
+        if kind is not None and kind not in upgrade_types_for(pid, gambling=gambling):
             await ctx.send(embed=emb(
                 "🛡️ No Security Upgrade",
                 f"{_fmt_prop(prop, row)} is tier {prop['tier']}; security upgrades start at tier {SECURITY_MIN_TIER}.",
@@ -613,26 +702,31 @@ class AssetsCog(commands.Cog):
             ))
             return
         if kind is None:
-            missing = [t for t in upgrade_types_for(pid) if not row.get(self._UPGRADE_FLAGS[t])]
+            missing = [t for t in upgrade_types_for(pid, gambling=gambling) if can_buy_upgrade(row, t)]
             if not missing:
                 await ctx.send(embed=emb("⭐ Already Upgraded", f"{_fmt_prop(prop, row)} has every upgrade.", C_PURPLE))
                 return
             if len(missing) == 1:
                 kind = missing[0]
             else:
+                sections = []
+                for t in missing:
+                    section = f"**{_TYPE_TITLES[t]}:** {self._upgrade_line(uid, pid, row, t)[0]}"
+                    if t == "security":
+                        section += "\n" + self._security_effect_text(uid)
+                    elif t == "gamble":
+                        section += "\n" + gamble_warning(pid, row)
+                    sections.append(section)
+                labels = {"revenue": "⭐ Revenue", "security": "🛡️ Security",
+                          "gamble": ("⚠️ 🎲 Re-run Campaign (risky)" if has_upgrade(row, "gamble")
+                                     else f"⚠️ 🎲 {GAMBLE_NAME} (risky)")}
                 kind = await confirm_choice(
                     ctx, title="⭐ Build Upgrade",
-                    description=(
-                        f"Which upgrade for {_fmt_prop(prop, row)}?\n\n"
-                        f"**Revenue:** {self._upgrade_line(uid, pid, row, 'revenue')[0]}\n\n"
-                        f"**Security:** {self._upgrade_line(uid, pid, row, 'security')[0]}\n"
-                        + self._security_effect_text(uid)
-                    ),
+                    description=f"Which upgrade for {_fmt_prop(prop, row)}?\n\n" + "\n\n".join(sections),
                     choices=[
-                        {"label": f"⭐ Revenue — {property_upgrade_cost(uid, self._upgrade_full_cost(pid, t)):,} 🪙"
-                         if t == "revenue" else
-                         f"🛡️ Security — {property_upgrade_cost(uid, self._upgrade_full_cost(pid, t)):,} 🪙",
-                         "value": t, "default": t == "revenue"}
+                        {"label": f"{labels[t]} — {property_upgrade_cost(uid, self._upgrade_full_cost(pid, t)):,} 🪙",
+                         "value": t, "default": t == "revenue",
+                         "style": discord.ButtonStyle.danger if t == "gamble" else None}
                         for t in missing
                     ],
                     payer=ctx.author,
@@ -655,11 +749,15 @@ class AssetsCog(commands.Cog):
             return
         lines = []
         discounted = False
+        gambling = gambling_here(ctx.guild)
         for p in props:
             row = _owner_row(p["id"])
             parts = []
-            for kind in upgrade_types_for(p["id"]):
-                line, cut = self._upgrade_line(uid, p["id"], row, kind)
+            kinds = upgrade_types_for(p["id"], gambling=gambling)
+            if has_upgrade(row, "gamble") and "gamble" not in kinds:
+                kinds += ("gamble",)
+            for kind in kinds:
+                line, cut = self._upgrade_line(uid, p["id"], row, kind, gambling=gambling)
                 parts.append(line)
                 discounted |= cut
             lines.append(f"{_fmt_prop(p, row)} — " + " · ".join(parts))
@@ -671,12 +769,21 @@ class AssetsCog(commands.Cog):
             + (" (your artifact discount doesn't change that)" if discounted else "")
             + ". `!assets upgrade <name>` to buy."
         )
+        if gambling:
+            lines.append(
+                f"⚠️ **A 🎲 {GAMBLE_NAME.lower()} costs the property's price and can LOWER its revenue** "
+                f"({_pct(GAMBLE_MIN_PCT)} to {_pct(GAMBLE_MAX_PCT)} of base). Running it again re-rolls. "
+                "It adds nothing to value and is lost when the property is sold."
+            )
         await send_ephemeral(ctx, embed=emb("⭐ Property Upgrades", "\n".join(lines), C_PURPLE))
 
     async def _buy_upgrade(self, ctx: commands.Context, prop: dict, row: dict, kind: str):
+        if kind == "gamble":
+            await self._buy_gamble(ctx, prop, row)
+            return
         uid = ctx.author.id
         pid = prop["id"]
-        flag = self._UPGRADE_FLAGS[kind]
+        flag = {"revenue": "upgraded", "security": "secured"}[kind]
         if kind == "revenue":
             up_name, full_cost, up_boost = PROPERTY_UPGRADES[pid]
             label = f"its **{up_name}**"
@@ -733,6 +840,59 @@ class AssetsCog(commands.Cog):
         await ctx.send(embed=emb("⭐ Upgrade Built", body, C_GREEN))
         # The upgrade cost folds into portfolio value — offer the records.
         await self._offer_records(ctx)
+
+    async def _buy_gamble(self, ctx: commands.Context, prop: dict, row: dict):
+        """The marketing campaign (the gamble): pay, then roll the revenue
+        change, replacing any earlier roll. Its cost doesn't fold into the
+        value, so there are no records to offer."""
+        uid = ctx.author.id
+        pid = prop["id"]
+        best = emb("👑 Best Roll", f"{_fmt_prop(prop, row)}'s campaign already hit **{_pct(GAMBLE_MAX_PCT)}**, "
+                                  "the best there is, so it can't be re-run.", C_PURPLE)
+        if not can_buy_upgrade(row, "gamble"):
+            await ctx.send(embed=best)
+            return
+        prior = row.get("gamble_pct")
+        full_cost = gamble_cost(pid)
+        cost = property_upgrade_cost(uid, full_cost)
+        discount_note = (f"\nYour artifact takes the price from {full_cost:,} 🪙 to {cost:,} 🪙."
+                         if cost != full_cost else "")
+        if not await confirm_purchase(
+            ctx, title=f"⚠️ 🎲 {GAMBLE_NAME}: RISKY",
+            description=(f"Launch a {GAMBLE_NAME.lower()} for {_fmt_prop(prop, row)} and roll the dice on its "
+                         f"revenue.\n{gamble_warning(pid, row)}{discount_note}"),
+            cost=cost, payer=ctx.author, color=C_RED, confirm_style=discord.ButtonStyle.danger,
+        ):
+            return
+        # The confirm wait is a long await: re-check ownership, the roll and
+        # the gambling switch, then claim the roll before the charge.
+        if row.get("owner_id") != uid or state.property_owners.get(pid) is not row:
+            await ctx.send(embed=emb("❌ Not Yours", f"You no longer own {_fmt_prop(prop)}. You were not charged.", C_RED))
+            return
+        if row.get("gamble_pct") != prior:
+            await ctx.send(embed=emb("🎲 Roll Changed", f"{_fmt_prop(prop, row)}'s campaign was re-run while you were "
+                                                       "confirming. You were not charged.", C_PURPLE))
+            return
+        if not gambling_here(ctx.guild):
+            await ctx.send(embed=emb(f"🎲 {GAMBLE_NAME}", "Gambling was switched off here. You were not charged.", C_GOLD))
+            return
+        before = property_daily_revenue(pid, row, current=True)
+        row["gamble_pct"] = roll_gamble()
+        if not await shop_charge(ctx, uid, cost):
+            row["gamble_pct"] = prior
+            return
+        await save_property_owner(pid, row)
+        pct = row["gamble_pct"]
+        after = property_daily_revenue(pid, row, current=True)
+        emoji, _, headline = gamble_outcome(pct)
+        color = C_GREEN if pct > 0 else C_RED if pct < 0 else C_GOLD
+        await ctx.send(embed=emb(f'{emoji} "{headline}"', (
+            f"{_fmt_prop(prop, row)}'s {GAMBLE_NAME.lower()} rolled **{_pct(pct)}** of base revenue.\n"
+            f"Revenue: **{after:,} 🪙/day** (was {before:,}).\n"
+            + ("That's the best roll, so it's locked in. " if pct == GAMBLE_MAX_PCT else
+               "Run the campaign again to re-roll. ")
+            + "It's lost when the property is sold."
+        ), color))
 
     # ── !assets rename ────────────────────────────────────────────────────
     @cmd_assets.command(name="rename",

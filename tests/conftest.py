@@ -282,6 +282,7 @@ def reset_bot_state(monkeypatch):
     monkeypatch.setattr(_bounty_cog_mod, "confirm_purchase", _auto_confirm)
     monkeypatch.setattr(_assets_cog_mod, "confirm_purchase", _auto_confirm)
     monkeypatch.setattr(_assets_cog_mod, "confirm_prompt", _auto_confirm)
+    monkeypatch.setattr(_assets_cog_mod, "confirm_choice", _auto_choice)   # revenue over the gamble
     monkeypatch.setattr(_lottery_cog_mod, "confirm_purchase", _auto_confirm)
 
     # !idle: confirms auto-accept, the alignment dropdown is dismissed.

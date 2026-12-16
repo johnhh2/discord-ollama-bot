@@ -192,6 +192,15 @@ async def test_own_and_bank_owned_deeds_are_refused(db):
     assert ctx.sent_embeds[-1].title == "🏦 Bank-Owned"
 
 
+async def test_a_deed_earning_nothing_is_refused(db):
+    await _setup(gamble_pct=-100)
+
+    ctx = await _steal()
+
+    assert ctx.sent_embeds[-1].title == "🦹 Nothing to Steal"
+    assert _state.property_owners[PID].get("damaged_at") is None
+
+
 async def test_assets_switched_off_refuses_it(db):
     await _setup()
     set_feature(GID, "assets", False)

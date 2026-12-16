@@ -143,7 +143,7 @@ TABLES: dict[str, Table] = {
     "mc_server_versions": Table(("ts", "version")),
     "notable_events": Table(("id", "guild_id", "event_day", "kind", "category", "value", "created_at"),
                             hidden={"holder_name": _NAME}),
-    "property_owners": Table(("property_id", "owner_id", "acquired_at", "list_price", "listed_at", "upgraded", "secured",
+    "property_owners": Table(("property_id", "owner_id", "acquired_at", "list_price", "listed_at", "upgraded", "secured", "gamble_pct",
                               "damaged_at", "repair_cost", "repair_cover_pct", "repair_cover_cap"),
                              hidden={"custom_name": _USER_TEXT}),
     "property_releases": Table(("property_id", "released_at")),

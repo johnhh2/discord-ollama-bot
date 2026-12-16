@@ -10,6 +10,7 @@ import src.state as _state
 from src.assets_view import AssetsView, _PropertySelect, _TierSelect
 from src.cogs.assets_cog import AssetsCog
 from src.persistence import save_property_owner
+from src.properties import GAMBLE_MAX_PCT
 from tests.fakes.discord import FakeMember, FakeMessage
 from tests.test_properties import GID, _ctx, _give_property, _set_level
 
@@ -172,11 +173,20 @@ async def test_manage_shows_the_actions_for_the_picked_deed(db, forwarded):
 
 async def test_manage_hides_unlist_and_upgrade_when_they_dont_apply(db):
     await _give_property(1, "lemonade_stand")
-    _state.property_owners["lemonade_stand"]["upgraded"] = True
+    _state.property_owners["lemonade_stand"].update(upgraded=True, gamble_pct=GAMBLE_MAX_PCT)
     view = AssetsView(AssetsCog(bot=None), FakeMember(uid=1), mode="manage")
     view.message = FakeMessage()
     await _pick(view, "lemonade_stand", 1)
     assert _labels(view)[1:] == ["Sell", "Rename"]
+
+
+async def test_manage_offers_upgrade_while_only_the_gamble_is_left(db):
+    await _give_property(1, "lemonade_stand")
+    _state.property_owners["lemonade_stand"]["upgraded"] = True
+    view = AssetsView(AssetsCog(bot=None), FakeMember(uid=1), mode="manage")
+    view.message = FakeMessage()
+    await _pick(view, "lemonade_stand", 1)
+    assert "Upgrade" in _labels(view)
 
 
 async def test_only_the_invoker_can_press(db):

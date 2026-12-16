@@ -64,7 +64,8 @@ class StealView(ui.View):
         if not feature_enabled(gid, "assets"):
             return []
         pids = [pid for pid, row in state.property_owners.items()
-                if row["owner_id"] == self.target.id and pid in PROPERTIES_BY_ID]
+                if row["owner_id"] == self.target.id and pid in PROPERTIES_BY_ID
+                and property_theft.theft_take(pid, row) > 0]
         pids.sort(key=lambda p: (-property_theft.theft_take(p, state.property_owners[p]), p))
         return pids[:MAX_DEEDS]
 

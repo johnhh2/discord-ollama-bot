@@ -977,6 +977,8 @@ class EconomyCog(commands.Cog):
         owner_id = row["owner_id"]
         if owner_id == thief_id:
             return emb("🦹 Steal", "You can't rob your own property.", C_RED), None
+        if property_theft.theft_take(prop["id"], row) <= 0:
+            return emb("🦹 Nothing to Steal", f"{_deed_label(prop, row)} earns nothing right now, so there's nothing to take.", C_GOLD), None
         owner = await fetch_member(ctx.guild, owner_id) if ctx.guild else None
         if owner is None or owner.bot:
             return emb("🛡️ Off-Limits", f"{_deed_label(prop, row)}'s owner isn't in this server.", C_GOLD), None

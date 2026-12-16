@@ -357,13 +357,13 @@ async def _init_db_state_inner(state, run_migrations):
         try:
             await cur.execute(
                 "SELECT property_id, owner_id, acquired_at, list_price, listed_at,"
-                " upgraded, secured, custom_name,"
+                " upgraded, secured, gamble_pct, custom_name,"
                 " damaged_at, repair_cost, repair_cover_pct, repair_cover_cap"
                 " FROM property_owners"
             )
             state.property_owners = {}
             for (pid, owner_id, acquired_at, list_price, listed_at,
-                 upgraded, secured, custom_name,
+                 upgraded, secured, gamble_pct, custom_name,
                  damaged_at, repair_cost, repair_cover_pct, repair_cover_cap) in await cur.fetchall():
                 state.property_owners[pid] = {
                     "owner_id": int(owner_id),
@@ -372,6 +372,7 @@ async def _init_db_state_inner(state, run_migrations):
                     "listed_at": float(listed_at) if listed_at is not None else None,
                     "upgraded": bool(upgraded),
                     "secured": bool(secured),
+                    "gamble_pct": int(gamble_pct) if gamble_pct is not None else None,
                     "custom_name": custom_name if custom_name else None,
                     "damaged_at": float(damaged_at) if damaged_at is not None else None,
                     "repair_cost": int(repair_cost or 0),

@@ -18,7 +18,7 @@ from discord import ui
 from src.forwarding import button_context, forward, refusal_for
 from src.helpers import emb, C_PURPLE
 from src.permissions import is_silenced
-from src.properties import PROPERTIES_BY_ID, upgrade_types_for
+from src.properties import PROPERTIES_BY_ID, can_buy_upgrade, upgrade_types_for
 from src.property_theft import damaged_deeds, is_damaged
 from src.settings_views import Field, FormModal, MAX_OPTIONS
 
@@ -48,7 +48,7 @@ class AssetsView(ui.View):
     # ── state → components ───────────────────────────────────────────────
 
     def build(self) -> None:
-        from src.cogs.assets_cog import buyable_properties, owned_rows
+        from src.cogs.assets_cog import buyable_properties, gambling_here, owned_rows
         self.clear_items()
         if self.mode == "home":
             self.add_item(_ModeButton("Browse offerings", "🏘️", "browse", discord.ButtonStyle.primary))
@@ -90,7 +90,8 @@ class AssetsView(ui.View):
                 self.add_item(_ActionButton("Sell", "🏷️", discord.ButtonStyle.primary, self._sell, row=1))
                 if row.get("list_price"):
                     self.add_item(_ActionButton("Unlist", "↩️", discord.ButtonStyle.secondary, self._unlist, row=1))
-                if not all(row.get(self.cog._UPGRADE_FLAGS[k]) for k in upgrade_types_for(self.choice)):
+                gambling = gambling_here(getattr(self.owner, "guild", None))
+                if any(can_buy_upgrade(row, k) for k in upgrade_types_for(self.choice, gambling=gambling)):
                     self.add_item(_ActionButton("Upgrade", "⭐", discord.ButtonStyle.success, self._upgrade, row=1))
                 self.add_item(_ActionButton("Rename", "✏️", discord.ButtonStyle.secondary, self._rename, row=1))
                 if is_damaged(row):

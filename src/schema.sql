@@ -1908,3 +1908,9 @@ ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS daily_instant BOOLEAN NOT NUL
 -- 0095: !daily tickets: the scratchoff 🎟️ button buys today's lottery ticket
 -- in every server the player shares with the bot, not just the one pressed in.
 ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS daily_ticket_everywhere BOOLEAN NOT NULL DEFAULT TRUE;
+
+-- ── 0096_property_gamble_upgrade.sql ──
+-- 0096: the third property upgrade, the gamble (src/properties.py GAMBLE_*).
+-- The rolled revenue change in percentage points of base revenue; NULL means
+-- not bought. Unlike `upgraded` and `secured` it is cleared on every sale.
+ALTER TABLE property_owners ADD COLUMN IF NOT EXISTS gamble_pct TINYINT NULL DEFAULT NULL;

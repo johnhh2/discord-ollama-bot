@@ -50,6 +50,8 @@ async def confirm_prompt(
     payer: discord.Member,
     timeout: float = 30.0,
     not_yours: str = NOT_YOURS,
+    color: int = C_GOLD,
+    confirm_style: discord.ButtonStyle = discord.ButtonStyle.success,
 ) -> bool:
     """Show a Confirm/Cancel embed with a free-form body. Returns True only
     if `payer` clicks Confirm (False on Cancel or timeout). The generic core
@@ -60,7 +62,8 @@ async def confirm_prompt(
         f"Click **Confirm** within {int(timeout)}s to proceed."
     )
     view = _ConfirmView(payer_id=payer.id, timeout=timeout, not_yours=not_yours)
-    msg = await ctx.send(embed=emb(title, body, C_GOLD), view=view)
+    view.confirm.style = confirm_style
+    msg = await ctx.send(embed=emb(title, body, color), view=view)
 
     timed_out = await view.wait()
 
@@ -174,6 +177,8 @@ async def confirm_purchase(
     cost: int,
     payer: discord.Member,
     timeout: float = 30.0,
+    color: int = C_GOLD,
+    confirm_style: discord.ButtonStyle = discord.ButtonStyle.success,
 ) -> bool:
     """Show a Confirm/Cancel embed with a Cost line. Returns True only if
     `payer` clicks Confirm."""
@@ -183,4 +188,6 @@ async def confirm_purchase(
         description=f"{description}\n\n**Cost:** {cost:,} 🪙",
         payer=payer,
         timeout=timeout,
+        color=color,
+        confirm_style=confirm_style,
     )

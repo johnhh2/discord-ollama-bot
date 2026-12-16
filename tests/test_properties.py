@@ -636,7 +636,7 @@ async def test_upgrade_command_charges_and_persists(db):
     assert _state.property_owners["tattoo_parlor"]["upgraded"] is True
     assert await get_balance(uid) == 1_000
     # Second attempt is a no-op with a friendly message.
-    await AssetsCog.assets_upgrade.callback(cog, ctx, name="Tattoo Parlor")
+    await AssetsCog.assets_upgrade.callback(cog, ctx, name="revenue Tattoo Parlor")
     assert await get_balance(uid) == 1_000
     assert "Already Upgraded" in ctx.sent_embeds[-1].title
 

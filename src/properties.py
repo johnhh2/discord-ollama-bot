@@ -2,7 +2,7 @@
 
 Every property is a UNIQUE, bot-wide deed: at most one owner across all
 servers, tracked in state.property_owners ({property_id: {owner_id,
-acquired_at, list_price, listed_at, upgraded, secured, custom_name, and the
+acquired_at, list_price, listed_at, upgraded, secured, gamble_pct, custom_name, and the
 theft damage fields of src/property_theft.py}}, source of truth:
 property_owners table). The catalog below holds the 36 shipped properties
 (10k to 2m) and a release pool of 42 more (marked "pool"), which reach the
@@ -38,6 +38,7 @@ Artifact hooks (see src/artifacts.py):
                                         !assets upgrade; property_value still
                                         folds in the upgrade's full cost
 """
+import random
 import time
 
 from src import state
@@ -309,17 +310,89 @@ SECURITY_MIN_TIER = 3
 assert set(PROPERTY_SECURITY_UPGRADES) == {p["id"] for p in PROPERTIES if p["tier"] >= SECURITY_MIN_TIER}, \
     "every tier 3+ property, and no other, needs an entry in PROPERTY_SECURITY_UPGRADES"
 
+# The third type, the gamble: on sale only where gambling is on, priced at the
+# deed's catalog cost. It rolls GAMBLE_MIN_PCT..GAMBLE_MAX_PCT points of the
+# base revenue, added to the revenue upgrade's boost, never multiplied. It is
+# the owner's, not the deed's: every sale clears `gamble_pct` (None = not
+# bought), so it never folds into property_value and a listing's revenue
+# leaves it out (sale_row). Buying it again re-rolls, until a roll hits
+# GAMBLE_MAX_PCT, the best there is.
+GAMBLE_MIN_PCT = -100
+GAMBLE_MAX_PCT = 100
+
 # Upgrade types as players name them; "revenue" is PROPERTY_UPGRADES.
-UPGRADE_TYPES = ("revenue", "security")
+UPGRADE_TYPES = ("revenue", "security", "gamble")
+_UPGRADE_FLAGS = {"revenue": "upgraded", "security": "secured", "gamble": "gamble_pct"}
 
 
 def live_upgrade_types() -> tuple[str, ...]:
-    return UPGRADE_TYPES if SECURITY_UPGRADES_LIVE else ("revenue",)
+    """The deed-bound types on sale bot-wide; the gamble is gated per guild."""
+    return ("revenue", "security") if SECURITY_UPGRADES_LIVE else ("revenue",)
 
 
-def upgrade_types_for(pid: str) -> tuple[str, ...]:
-    """The upgrade types on sale for one deed: security only from tier 3."""
-    return tuple(t for t in live_upgrade_types() if t != "security" or pid in PROPERTY_SECURITY_UPGRADES)
+def upgrade_types_for(pid: str, *, gambling: bool = False) -> tuple[str, ...]:
+    """The upgrade types on sale for one deed: security only from tier 3,
+    the gamble only where gambling is on."""
+    kinds = tuple(t for t in live_upgrade_types() if t != "security" or pid in PROPERTY_SECURITY_UPGRADES)
+    return kinds + ("gamble",) if gambling else kinds
+
+
+def has_upgrade(row: dict | None, kind: str) -> bool:
+    """Whether the row holds this upgrade. A gamble that rolled 0 is bought."""
+    if not row:
+        return False
+    if kind == "gamble":
+        return row.get("gamble_pct") is not None
+    return bool(row.get(_UPGRADE_FLAGS[kind]))
+
+
+def can_buy_upgrade(row: dict | None, kind: str) -> bool:
+    """Whether the owner can buy this type now: a deed-bound one once, the
+    gamble until it rolls the maximum."""
+    if kind == "gamble":
+        return not row or row.get("gamble_pct") != GAMBLE_MAX_PCT
+    return not has_upgrade(row, kind)
+
+
+def gamble_cost(pid: str) -> int:
+    return PROPERTIES_BY_ID[pid]["cost"]
+
+
+def roll_gamble(rng=random) -> int:
+    return rng.randint(GAMBLE_MIN_PCT, GAMBLE_MAX_PCT)
+
+
+# What players call the gamble, and how a roll reads: (lowest roll in the
+# band, emoji, the asset card's label, the upgrade info's and result's
+# headline). Ascending; the extremes get their own band.
+GAMBLE_NAME = "Marketing Campaign"
+GAMBLE_OUTCOMES: tuple[tuple[int, str, str, str], ...] = (
+    (-100, "💀", "Condemned", "Shuttered for Good"),
+    (-99, "🏚️", "Devastated", "Devastated by Scandal"),
+    (-74, "🔥", "Gutted", "Customers Flee"),
+    (-49, "📉", "Struggling", "Sales Slump"),
+    (-24, "😬", "Slipping", "Quiet Week"),
+    (0, "➖", "Business as Usual", "Nothing to Report"),
+    (1, "🧹", "Spruced Up", "Steady Gains"),
+    (25, "📈", "Thriving", "Local Favourite"),
+    (50, "🚀", "Booming", "Lines Round the Block"),
+    (75, "⚙️", "Streamlined", "Streamlined to Perfection"),
+    (100, "🏰", "Empire", "Empire Built"),
+)
+assert GAMBLE_OUTCOMES[0][0] == GAMBLE_MIN_PCT and GAMBLE_OUTCOMES[-1][0] == GAMBLE_MAX_PCT
+
+
+def gamble_outcome(pct: int) -> tuple[str, str, str]:
+    """(emoji, label, headline) for a roll."""
+    for low, emoji, label, headline in reversed(GAMBLE_OUTCOMES):
+        if pct >= low:
+            return emoji, label, headline
+    raise ValueError(pct)
+
+
+def sale_row(row: dict) -> dict:
+    """The row as a buyer gets it: the gamble stays behind with the seller."""
+    return {**row, "gamble_pct": None}
 
 # ── Release order ────────────────────────────────────────────────────────────
 # The order each tier's pool reaches the market: a seeded shuffle (seed
@@ -428,17 +501,20 @@ def daily_revenue(cost: int) -> int:
 
 
 def property_daily_revenue(pid: str, row: dict = None, *, current: bool = False) -> int:
-    """One deed's daily revenue including its upgrade boost (if bought),
-    less theft damage until it's repaired. Artifact bonuses are NOT applied
-    here — they're portfolio-wide and live in portfolio_daily_revenue /
-    pending_property_revenue. With `current`, it's what the deed pays today
-    on the interest curve."""
+    """One deed's daily revenue including its upgrade boost and gamble roll
+    (if bought), less theft damage until it's repaired. Artifact bonuses are
+    NOT applied here — they're portfolio-wide and live in
+    portfolio_daily_revenue / pending_property_revenue. With `current`, it's
+    what the deed pays today on the interest curve."""
     base = daily_revenue(PROPERTIES_BY_ID[pid]["cost"])
     if row is None:
         row = state.property_owners.get(pid)
+    boost = 0
     if row and row.get("upgraded"):
-        boost = PROPERTY_UPGRADES[pid][2]
-        base = base * (100 + boost) // 100
+        boost += PROPERTY_UPGRADES[pid][2]
+    if row and row.get("gamble_pct") is not None:
+        boost += int(row["gamble_pct"])
+    base = base * (100 + boost) // 100
     if row and row.get("damaged_at") is not None:
         from src.property_theft import DAMAGE_PCT
         base = base * (100 - DAMAGE_PCT) // 100
@@ -449,8 +525,8 @@ def property_daily_revenue(pid: str, row: dict = None, *, current: bool = False)
 
 
 def property_value(pid: str, row: dict = None) -> int:
-    """One deed's book value: catalog cost, plus each upgrade's cost once
-    bought — an upgraded property is worth what went into it."""
+    """One deed's book value: catalog cost, plus each deed-bound upgrade's
+    cost once bought. The gamble is left out, since no sale passes it on."""
     value = PROPERTIES_BY_ID[pid]["cost"]
     if row is None:
         row = state.property_owners.get(pid)
