@@ -93,20 +93,16 @@ def _can_buy_ticket(uid: int, guild_id: "int | None", channel_id: int, today: st
     return (state.lottery_ticket_grants.get((guild_id, uid)) or {}).get("daily_day") != today
 
 
-def _day_buttons(uid: int, guild_id: "int | None", channel_id: int, day: dict, todo: list[int]) -> tuple[str, list]:
+def _day_buttons(uid: int, day: dict, todo: list[int]) -> tuple[str, list]:
     """The button row under the cards and the line that introduces it."""
     today = day["day"]
     if todo:
         return "", [ScratchButton(uid, today, "all")] if len(todo) > 1 else []
-    text, buttons = "", []
     stake, _exclude = bet_stake(uid, day)
-    if stake > 0:
-        text = f"Bet today's **{stake:,} 🪙**?"
-        buttons = [ScratchBetButton(uid, today, kind, stake) for kind in BETS
-                   if kind != "slots" or stake >= SLOT_MIN_BET]
-    if _can_buy_ticket(uid, guild_id, channel_id, today):
-        buttons.append(ScratchTicketButton(uid, today))
-    return text, buttons
+    if stake <= 0:
+        return "", []
+    return f"Bet today's **{stake:,} 🪙**?", [ScratchBetButton(uid, today, kind, stake) for kind in BETS
+                                             if kind != "slots" or stake >= SLOT_MIN_BET]
 
 
 def _add_cards(box: ui.Container, uid: int, day: dict, shown: list[int], unopened: list[int], offset: int) -> None:
@@ -160,7 +156,7 @@ def build_message(name: str, uid: int, guild_id: "int | None", channel_id: int, 
         summary += "\n📊 Use `!scratchoffrewards` to see all payouts!"
     box.add_item(ui.TextDisplay(summary))
 
-    text, buttons = _day_buttons(uid, guild_id, channel_id, day, todo)
+    text, buttons = _day_buttons(uid, day, todo)
     if text:
         box.add_item(ui.TextDisplay(text))
     if buttons:
@@ -175,6 +171,9 @@ def build_message(name: str, uid: int, guild_id: "int | None", channel_id: int, 
 
     view = ui.LayoutView(timeout=None)
     view.add_item(box)
+    # Outside the container so it stands apart from the bets.
+    if not todo and _can_buy_ticket(uid, guild_id, channel_id, day["day"]):
+        view.add_item(ui.ActionRow(ScratchTicketButton(uid, day["day"])))
     return view
 
 
@@ -362,7 +361,7 @@ class ScratchTicketButton(ui.DynamicItem[ui.Button],
     LotteryCog holds the once-a-day gate."""
 
     def __init__(self, uid: int, day: str):
-        super().__init__(ui.Button(label="Lottery ticket", emoji="🎟️", style=discord.ButtonStyle.secondary,
+        super().__init__(ui.Button(label="Lottery ticket", emoji="🎟️", style=discord.ButtonStyle.primary,
                                    custom_id=f"scratchticket:{uid}:{day}"))
         self.uid, self.day = uid, day
 
