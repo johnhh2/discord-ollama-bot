@@ -415,6 +415,33 @@ class SettingsCog(commands.Cog):
         await set_rate_curve(None if mode == OFF else mode, days_in)
         await ctx.send(embed=emb("📈 Interest Curve", f"Every server now runs on **{curve_status()}**.", C_GREEN))
 
+    # ── !settings returning-gift ──────────────────────────────────────────────
+    @cmd_settings.command(name="returning-gift", help="Switch the bot-wide returning player gift on or off (on by default)",
+                          usage="[on|off]")
+    @requires_perm
+    async def settings_returning_gift(self, ctx: commands.Context, choice: str = None):
+        from src.config import RETURNING_GIFT, RETURNING_GIFT_DAYS
+        from src import returning_gift
+        usage = "`!settings returning-gift on|off`"
+        what = (
+            f"A player whose last daily claim was {RETURNING_GIFT_DAYS}+ days ago is offered "
+            f"**{RETURNING_GIFT:,} 🪙** with an Accept Gift button on their next dailies click, "
+            "once per return. Applies in every server."
+        )
+        if choice is None:
+            choice = await self._on_off_choice(ctx, title="🎁 Returning Player Gift", what=what,
+                                               current=returning_gift.enabled(), usage=usage)
+            if choice is None:
+                return
+        if choice.lower() not in ("on", "off"):
+            await ctx.send(embed=emb("🎁 Returning Player Gift", f"Usage: {usage}\n\n{what}", C_GREY))
+            return
+        state.bot_settings[returning_gift.SETTING_KEY] = choice.lower()
+        await save_bot_settings()
+        text = ("Returning players are offered their gift again, in every server." if choice.lower() == "on"
+                else "The returning player gift is off in every server.")
+        await ctx.send(embed=emb("🎁 Returning Player Gift", text, C_GREEN))
+
     # ── !settings chess-clean ─────────────────────────────────────────────────
     @cmd_settings.command(name="chess-clean", help="Make the chess channels self-cleaning: only live games and a quick-play menu stay (off by default)",
                           usage="[on|off]")

@@ -53,6 +53,7 @@ from src.crime_result import retry_mug, retry_property, retry_steal, show_crime_
 from src.crime_view import CrimeView
 from src.wallet_view import WalletView
 from src.reactions import seed_reactions
+from src.returning_gift import note_return
 from src import idlerpg
 from src import state
 
@@ -508,6 +509,7 @@ class EconomyCog(commands.Cog):
         # Claim the day BEFORE awaiting add_balance — otherwise a user spamming
         # !daily can pass the check above twice before either invocation
         # increments the counter, double-collecting the reward.
+        note_return(uid)  # before the stamps below erase the absence
         user_data["daily_date"] = today
         user_data["last_daily"] = time.time()
         # Premiums charged by the 5am sweep since the user's last claim —

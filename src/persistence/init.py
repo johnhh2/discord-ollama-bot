@@ -65,7 +65,7 @@ async def _init_db_state_inner(state, run_migrations):
                 " auto_repair, robbed_since_claim, investigations_since_claim,"
                 " arrests_since_claim, auto_repaired_since_claim, targeted_buy_days,"
                 " insurance_claims, flip_side, scratch_day, daily_instant,"
-                " daily_ticket_everywhere"
+                " daily_ticket_everywhere, returning_gift, returning_gift_paid_at"
                 " FROM economy_users"
             )
             for row in await cur.fetchall():
@@ -81,7 +81,8 @@ async def _init_db_state_inner(state, run_migrations):
                  auto_repair, robbed_since_claim, investigations_since_claim,
                  arrests_since_claim, auto_repaired_since_claim,
                  targeted_buy_days, insurance_claims, flip_side,
-                 scratch_day, daily_instant, daily_ticket_everywhere) = row
+                 scratch_day, daily_instant, daily_ticket_everywhere, returning_gift,
+                 returning_gift_paid_at) = row
                 state.economy["users"][str(uid)] = {
                     "balance": bal,
                     "last_daily": last_daily,
@@ -116,6 +117,8 @@ async def _init_db_state_inner(state, run_migrations):
                     "scratch_day": json.loads(scratch_day) if scratch_day else None,
                     "daily_instant": bool(daily_instant),
                     "daily_ticket_everywhere": bool(daily_ticket_everywhere),
+                    "returning_gift": bool(returning_gift),
+                    "returning_gift_paid_at": float(returning_gift_paid_at or 0.0),
                 }
         except Exception as e:
             logging.error(f"[init_db_state] economy_users failed: {e}", exc_info=True)

@@ -40,6 +40,7 @@ from src.events import _auto_daily, claim_daily
 from src.permissions import is_silenced
 from src.streaks import bump_streak
 from src.reactions import seed_reactions
+from src.returning_gift import AcceptGiftButton, gift_embed, gift_owed, gift_view, note_return
 from src import state
 
 
@@ -186,8 +187,13 @@ class DailiesCog(commands.Cog):
         self._refresh_lock = asyncio.Lock()
         self._reset_task.start()
 
+    async def cog_load(self):
+        self.bot.add_dynamic_items(AcceptGiftButton)
+
     def cog_unload(self):
         self._reset_task.cancel()
+        if isinstance(self.bot, commands.Bot):
+            self.bot.remove_dynamic_items(AcceptGiftButton)
 
     async def _refresh_all(self):
         async with self._refresh_lock:
@@ -289,7 +295,14 @@ class DailiesCog(commands.Cog):
         nothing. It reports the daily limit, or reposts unscratched cards.
         Result messages need no explicit cleanup; on_message below schedules
         deletion for everything posted in the dailies channel.
+
+        A returning player is offered their gift first; its Accept Gift
+        button calls this again once it has paid.
         """
+        note_return(member.id)
+        if gift_owed(member.id):
+            await channel.send(embed=gift_embed(member), view=gift_view(member.id), silent=True)
+            return
         if not feature_enabled(guild.id, "gambling"):
             await _auto_daily(member, channel)
             return

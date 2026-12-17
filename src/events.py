@@ -335,6 +335,7 @@ async def claim_daily(author, *, reserve_claim: bool = False) -> "DailyClaim | N
     """
     from src.property_repair import claim_report
     from src.properties import bank_property_revenue
+    from src.returning_gift import note_return
     uid = author.id
     await _ensure_user(uid)
     today = _ct_today()
@@ -348,6 +349,7 @@ async def claim_daily(author, *, reserve_claim: bool = False) -> "DailyClaim | N
     if stored == today:
         return None
     is_new = user_data.get("last_daily", 0.0) == 0.0
+    note_return(uid)  # before the stamps below erase the absence
     # Claim the day synchronously BEFORE the awaits (same fix as cmd_daily):
     # add_balance yields, so two qualifying messages in quick succession
     # would otherwise both pass the gate and double-award.

@@ -32,6 +32,7 @@ from src.features import FEATURES, feature_enabled
 from src.guild_config import get_guild_cfg
 from src.helpers import emb, C_BLUE, C_GREY
 from src.permissions import is_admin, is_global_admin
+from src import returning_gift
 from src.rate_curves import OFF, RATE_CURVES, active_curve, curve_status
 from src.settings_views import Field, FormModal, MAX_OPTIONS, _OwnedView
 
@@ -165,10 +166,11 @@ def _shop(cfg: dict) -> list[Item]:
 
 
 def _economy(*, global_admin: bool) -> list[Item]:
-    # Balances and deeds are bot-wide, so the curve is a global_admin setting.
+    # Balances and deeds are bot-wide, so these are global_admin settings.
     if not global_admin:
         return []
     curve = active_curve()
+    gift_on = returning_gift.enabled()
     return [Item(
         key="interest", label="📈 Interest curve (global) — falling savings and property rates",
         value=curve_status() if curve else "Flat rates",
@@ -181,6 +183,9 @@ def _economy(*, global_admin: bool) -> list[Item]:
                   placeholder="A day or percent, like 274 or 75%. Empty keeps the clock"),
         ),
         to_args=lambda v: (v["mode"][0], v["position"]) if v["position"] else (v["mode"][0],),
+    ), Item(
+        key="returning-gift", label="🎁 Returning player gift (global) — coins for players back after a long break",
+        value=_on(gift_on), method="settings_returning_gift", args=("off" if gift_on else "on",),
     )]
 
 

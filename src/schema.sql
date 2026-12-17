@@ -1914,3 +1914,9 @@ ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS daily_ticket_everywhere BOOLE
 -- The rolled revenue change in percentage points of base revenue; NULL means
 -- not bought. Unlike `upgraded` and `secured` it is cleared on every sale.
 ALTER TABLE property_owners ADD COLUMN IF NOT EXISTS gamble_pct TINYINT NULL DEFAULT NULL;
+
+-- ── 0097_returning_gift.sql ──
+-- 0097: returning player gift: owed after a long absence from daily claims,
+-- paid when the player presses Accept Gift on the dailies channel.
+ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS returning_gift BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS returning_gift_paid_at DOUBLE NOT NULL DEFAULT 0;
