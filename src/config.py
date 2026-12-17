@@ -140,7 +140,8 @@ SOUNDBOARD_MAX_SOUNDS  = 5
 # Economy
 DAILY_REWARD = 200
 DAILY_RESET_HOUR = 5  # 5am CT
-RETURNING_GIFT = 25_000      # coins, once per return (src/returning_gift.py)
+NEW_PLAYER_GIFT = 25_000     # coins, on the first daily ever (src/welcome_gifts.py)
+RETURNING_GIFT = 25_000      # coins, once per return (src/welcome_gifts.py)
 RETURNING_GIFT_DAYS = 14     # gameplay days since the last daily claim
 
 # Slots multipliers & limits

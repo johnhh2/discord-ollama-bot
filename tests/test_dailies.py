@@ -285,6 +285,7 @@ async def _claim_setup(monkeypatch, uid=1):
     user["scratch_date"] = TODAY
     user["scratch_used"] = 0
     user["daily_date"] = None
+    user["last_daily"] = time.time() - 86_400  # claimed before: no welcome gift (test_welcome_gifts.py)
     user["balance"] = 0
     return bot, guild, channel, member
 

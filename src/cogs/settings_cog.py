@@ -415,32 +415,41 @@ class SettingsCog(commands.Cog):
         await set_rate_curve(None if mode == OFF else mode, days_in)
         await ctx.send(embed=emb("📈 Interest Curve", f"Every server now runs on **{curve_status()}**.", C_GREEN))
 
-    # ── !settings returning-gift ──────────────────────────────────────────────
+    # ── !settings new-player-gift / returning-gift ────────────────────────────
+    async def _welcome_gift_setting(self, ctx: commands.Context, gift, title: str, what: str, choice):
+        from src.welcome_gifts import enabled
+        usage = f"`!{ctx.command.qualified_name} on|off`"
+        what += " Applies in every server."
+        if choice is None:
+            choice = await self._on_off_choice(ctx, title=title, what=what, current=enabled(gift), usage=usage)
+            if choice is None:
+                return
+        if choice.lower() not in ("on", "off"):
+            await ctx.send(embed=emb(title, f"Usage: {usage}\n\n{what}", C_GREY))
+            return
+        state.bot_settings[gift.setting] = choice.lower()
+        await save_bot_settings()
+        state_text = "now offered" if choice.lower() == "on" else "off"
+        await ctx.send(embed=emb(title, f"The {title.split(' ', 1)[1].lower()} is {state_text} in every server.", C_GREEN))
+
+    @cmd_settings.command(name="new-player-gift", help="Switch the bot-wide new player gift on or off (on by default)",
+                          usage="[on|off]")
+    @requires_perm
+    async def settings_new_player_gift(self, ctx: commands.Context, choice: str = None):
+        from src.welcome_gifts import NEW
+        what = (f"A player's first daily ever offers **{NEW.amount:,} 🪙** with an Accept Gift button "
+                "on their dailies click.")
+        await self._welcome_gift_setting(ctx, NEW, "🎁 New Player Gift", what, choice)
+
     @cmd_settings.command(name="returning-gift", help="Switch the bot-wide returning player gift on or off (on by default)",
                           usage="[on|off]")
     @requires_perm
     async def settings_returning_gift(self, ctx: commands.Context, choice: str = None):
-        from src.config import RETURNING_GIFT, RETURNING_GIFT_DAYS
-        from src import returning_gift
-        usage = "`!settings returning-gift on|off`"
-        what = (
-            f"A player whose last daily claim was {RETURNING_GIFT_DAYS}+ days ago is offered "
-            f"**{RETURNING_GIFT:,} 🪙** with an Accept Gift button on their next dailies click, "
-            "once per return. Applies in every server."
-        )
-        if choice is None:
-            choice = await self._on_off_choice(ctx, title="🎁 Returning Player Gift", what=what,
-                                               current=returning_gift.enabled(), usage=usage)
-            if choice is None:
-                return
-        if choice.lower() not in ("on", "off"):
-            await ctx.send(embed=emb("🎁 Returning Player Gift", f"Usage: {usage}\n\n{what}", C_GREY))
-            return
-        state.bot_settings[returning_gift.SETTING_KEY] = choice.lower()
-        await save_bot_settings()
-        text = ("Returning players are offered their gift again, in every server." if choice.lower() == "on"
-                else "The returning player gift is off in every server.")
-        await ctx.send(embed=emb("🎁 Returning Player Gift", text, C_GREEN))
+        from src.config import RETURNING_GIFT_DAYS
+        from src.welcome_gifts import RETURNING
+        what = (f"A player whose last daily claim was {RETURNING_GIFT_DAYS}+ days ago is offered "
+                f"**{RETURNING.amount:,} 🪙** with an Accept Gift button on their next dailies click, once per return.")
+        await self._welcome_gift_setting(ctx, RETURNING, "🎁 Returning Player Gift", what, choice)
 
     # ── !settings chess-clean ─────────────────────────────────────────────────
     @cmd_settings.command(name="chess-clean", help="Make the chess channels self-cleaning: only live games and a quick-play menu stay (off by default)",

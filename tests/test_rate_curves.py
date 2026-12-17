@@ -300,7 +300,7 @@ async def test_server_admins_cannot_set_it():
 
 async def test_the_panel_lists_it_for_global_admins_only():
     ctx = _admin_ctx("settings")
-    assert [item.key for item in items_for("economy", ctx)] == ["interest", "returning-gift"]
+    assert [item.key for item in items_for("economy", ctx)] == ["interest", "new-player-gift", "returning-gift"]
     other = FakeCtx(author=FakeMember(2, administrator=True), guild=FakeGuild(gid=42), command_name="settings")
     assert items_for("economy", other) == []
 

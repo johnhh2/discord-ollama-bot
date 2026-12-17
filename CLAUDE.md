@@ -199,16 +199,17 @@ Coverage: [tests/test_coin_events.py](tests/test_coin_events.py).
 
 Coverage: [tests/test_scratch_view.py](tests/test_scratch_view.py), `test_dailies.py`, `test_scratchoff_flow.py`.
 
-## Returning player gift
+## Welcome gifts
 
-[src/returning_gift.py](src/returning_gift.py): `RETURNING_GIFT` coins for a player whose last daily claim was `RETURNING_GIFT_DAYS`+ gameplay days ago, offered with an Accept Gift button on their next 🗓️ click before the dailies run.
+[src/welcome_gifts.py](src/welcome_gifts.py): coins offered with an Accept Gift button on a player's 🗓️ click, before the dailies run. `NEW` (`NEW_PLAYER_GIFT`) is for a player's first daily ever; `RETURNING` (`RETURNING_GIFT`) is for one whose last claim was `RETURNING_GIFT_DAYS`+ gameplay days ago.
 
-- **Owed per user, switched bot-wide.** The flag is `economy_users.returning_gift`, since balances are global. `!settings returning-gift` (`global_admin`) is the only switch, stored as `"on"`/`"off"` in `state.bot_settings`, missing means on.
-- **Every claim path calls `note_return` before stamping the claim** (`claim_daily`, `cmd_daily`), so a claim by the auto-daily or `!daily` leaves the gift waiting. A new claim path must too.
-- **The last claim is the latest of `property_paid_at`, `last_daily` and `returning_gift_paid_at`.** `claim_daily` stamps `last_daily` only on a first claim, and the gift's own time covers the claim that follows it. Never stamp `property_paid_at` to end an absence, since it would void the missed-day rent bank.
+- **Owed per user, switched bot-wide.** Each `Gift` has a flag column on `economy_users` (balances are global) and one `global_admin` switch (`!settings new-player-gift`, `!settings returning-gift`), stored as `"on"`/`"off"` in `state.bot_settings`, missing means on.
+- **Every claim path calls `note_gifts` before stamping the claim** (`claim_daily`, `cmd_daily`), so a claim by the auto-daily or `!daily` leaves the gift waiting. A new claim path must too.
+- **The last claim is the latest of `property_paid_at`, `last_daily` and `returning_gift_paid_at`** (either gift's payment time; none means new). `claim_daily` stamps `last_daily` only on a first claim, and the gift's own time covers the claim that follows it. Never stamp `property_paid_at` to end an absence, since it would void the missed-day rent bank.
 - **Accept Gift clears the flag before `add_balance`,** then calls `DailiesCog._run_dailies`, the same path the click takes. It is a `DynamicItem` registered in `DailiesCog.cog_load`, so it works across restarts.
+- **Dailies tests give their players an earlier claim** (`_claim_setup`), or every click would stop at the new player gift.
 
-Coverage: [tests/test_returning_gift.py](tests/test_returning_gift.py).
+Coverage: [tests/test_welcome_gifts.py](tests/test_welcome_gifts.py).
 
 ## Schema migrations
 

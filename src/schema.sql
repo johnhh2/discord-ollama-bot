@@ -1920,3 +1920,9 @@ ALTER TABLE property_owners ADD COLUMN IF NOT EXISTS gamble_pct TINYINT NULL DEF
 -- paid when the player presses Accept Gift on the dailies channel.
 ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS returning_gift BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS returning_gift_paid_at DOUBLE NOT NULL DEFAULT 0;
+
+-- ── 0098_new_player_gift.sql ──
+-- 0098: new player gift: owed on a player's first daily ever, paid when they
+-- press Accept Gift on the dailies channel. returning_gift_paid_at (0097) now
+-- records either gift's payment.
+ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS new_player_gift BOOLEAN NOT NULL DEFAULT FALSE;

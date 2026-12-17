@@ -40,7 +40,7 @@ from src.events import _auto_daily, claim_daily
 from src.permissions import is_silenced
 from src.streaks import bump_streak
 from src.reactions import seed_reactions
-from src.returning_gift import AcceptGiftButton, gift_embed, gift_owed, gift_view, note_return
+from src.welcome_gifts import AcceptGiftButton, gift_embed, gift_view, note_gifts, owed_gift
 from src import state
 
 
@@ -296,12 +296,13 @@ class DailiesCog(commands.Cog):
         Result messages need no explicit cleanup; on_message below schedules
         deletion for everything posted in the dailies channel.
 
-        A returning player is offered their gift first; its Accept Gift
-        button calls this again once it has paid.
+        A new or returning player is offered their gift first; its Accept
+        Gift button calls this again once it has paid.
         """
-        note_return(member.id)
-        if gift_owed(member.id):
-            await channel.send(embed=gift_embed(member), view=gift_view(member.id), silent=True)
+        note_gifts(member.id)
+        gift = owed_gift(member.id)
+        if gift is not None:
+            await channel.send(embed=gift_embed(gift, member), view=gift_view(gift, member.id), silent=True)
             return
         if not feature_enabled(guild.id, "gambling"):
             await _auto_daily(member, channel)
