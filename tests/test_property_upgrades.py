@@ -130,7 +130,7 @@ async def test_a_deed_lacking_both_asks_which(db, security_live, monkeypatch):
 
     assert seen["values"] == ["revenue", "security", "gamble"]
     assert "investigators" in seen["description"] and "no property insurance" in seen["description"]
-    assert "RISK" in seen["description"]
+    assert "can LOWER" in seen["description"] and "RISK" not in seen["description"]
     assert _state.property_owners[PID]["secured"] is True
 
 

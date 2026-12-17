@@ -85,13 +85,12 @@ def gamble_warning(pid: str, row: dict) -> str:
         f"- ⚠️ RISK: revenue can DROP by up to {-GAMBLE_MIN_PCT}% of base, to {low:,}/day\n"
         f"+ or rise by up to {GAMBLE_MAX_PCT}% of base, to {high:,}/day\n"
         "```"
-        f"⚠️ **The outcome is random and can be NEGATIVE or POSITIVE: anywhere from {_pct(GAMBLE_MIN_PCT)} "
-        f"to {_pct(GAMBLE_MAX_PCT)} of base revenue, so {low:,} to {high:,} 🪙/day (now {now:,}). "
-        "A bad roll lowers your income until you re-roll or sell.** ⚠️\n"
-        + (f"This **replaces** your current roll of **{_pct(row['gamble_pct'])}**, and the new one can be worse.\n"
+        "⚠️ **The outcome is random and can be NEGATIVE or POSITIVE. "
+        f"A bad roll lowers your income (now {now:,} 🪙/day) until you re-roll or sell.** ⚠️\n"
+        + (f"It **replaces** your current roll of **{_pct(row['gamble_pct'])}**. "
            if has_upgrade(row, "gamble") else "")
-        + f"No refunds. Run it again to re-roll, unless you hit {_pct(GAMBLE_MAX_PCT)}. It adds nothing to the "
-        "property's value and is lost when the property is sold, to a player or the bank."
+        + f"No refunds. You can re-run it until a roll hits {_pct(GAMBLE_MAX_PCT)}. It adds nothing to the "
+        "property's value and is lost when the property is sold, even to the bank."
     )
 
 
@@ -712,10 +711,9 @@ class AssetsCog(commands.Cog):
                 sections = []
                 for t in missing:
                     section = f"**{_TYPE_TITLES[t]}:** {self._upgrade_line(uid, pid, row, t)[0]}"
+                    # The gamble's full warning is left to its red confirm prompt, which follows the pick.
                     if t == "security":
                         section += "\n" + self._security_effect_text(uid)
-                    elif t == "gamble":
-                        section += "\n" + gamble_warning(pid, row)
                     sections.append(section)
                 labels = {"revenue": "⭐ Revenue", "security": "🛡️ Security",
                           "gamble": ("⚠️ 🎲 Re-run Campaign (risky)" if has_upgrade(row, "gamble")
@@ -888,10 +886,8 @@ class AssetsCog(commands.Cog):
         color = C_GREEN if pct > 0 else C_RED if pct < 0 else C_GOLD
         await ctx.send(embed=emb(f'{emoji} "{headline}"', (
             f"{_fmt_prop(prop, row)}'s {GAMBLE_NAME.lower()} rolled **{_pct(pct)}** of base revenue.\n"
-            f"Revenue: **{after:,} 🪙/day** (was {before:,}).\n"
-            + ("That's the best roll, so it's locked in. " if pct == GAMBLE_MAX_PCT else
-               "Run the campaign again to re-roll. ")
-            + "It's lost when the property is sold."
+            f"Revenue: **{after:,} 🪙/day** (was {before:,})."
+            + ("\nThat's the best roll, so it's locked in." if pct == GAMBLE_MAX_PCT else "")
         ), color))
 
     # ── !assets rename ────────────────────────────────────────────────────
