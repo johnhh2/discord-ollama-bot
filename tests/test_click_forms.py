@@ -158,11 +158,11 @@ def _current(view):
 
 async def test_every_ranking_carries_the_same_board_row_in_the_same_order(db):
     bot, cogs = _rankings_bot()
-    boards = ["🪙 Coins", "🏆 Records", "📊 Levels", "👑 Roles"]  # no idle channel: no Idle RPG
+    boards = ["💎 Net Worth", "🪙 Coins", "🏆 Records", "📊 Levels", "👑 Roles"]  # no idle channel: no Idle RPG
     lb = _ctx("leaderboard")
     await cogs["EconomyCog"].cmd_leaderboard.callback(cogs["EconomyCog"], lb, "server")
     assert _row(lb.sent_views[0]) == boards + ["Server", "Global"]
-    assert _current(lb.sent_views[0]) == ["🪙 Coins", "Server"]
+    assert _current(lb.sent_views[0]) == ["💎 Net Worth", "Server"]
 
     levels = _ctx("levels")
     await cogs["LevelingCog"].cmd_levels.callback(cogs["LevelingCog"], levels)
@@ -190,10 +190,12 @@ async def test_a_board_press_redraws_in_place_and_keeps_each_boards_scope(db):
     assert "Server" not in _row(view)  # levels are per server only
 
     await _button(view, "🪙 Coins").callback(_interaction())
-    assert _current(view) == ["🪙 Coins", "Server"]
+    assert _current(view) == ["🪙 Coins", "Global"]  # the guild default, not the typed scope
     interaction = _interaction()
-    await _button(view, "Global").callback(interaction)
-    assert interaction.response.edit_message.await_args.kwargs["embed"].title == "🪙 Leaderboard"
+    await _button(view, "Server").callback(interaction)
+    assert interaction.response.edit_message.await_args.kwargs["embed"].title == "🪙 Server Coins Leaderboard"
+    await _button(view, "💎 Net Worth").callback(_interaction())
+    assert _current(view) == ["💎 Net Worth", "Server"]
     await _button(view, "🏆 Records").callback(_interaction())
     assert _current(view) == ["🏆 Records", "Server"]  # records keep their own scope
 
@@ -203,12 +205,12 @@ async def test_idle_rpg_is_offered_only_where_its_channel_is_set(db):
     bot, cogs = _rankings_bot()
     ctx = _ctx("leaderboard")
     await cogs["EconomyCog"].cmd_leaderboard.callback(cogs["EconomyCog"], ctx, "idle")
-    assert "⚔️ Idle RPG" not in _row(ctx.sent_views[0]) and _current(ctx.sent_views[0])[0] == "🪙 Coins"
+    assert "⚔️ Idle RPG" not in _row(ctx.sent_views[0]) and _current(ctx.sent_views[0])[0] == "💎 Net Worth"
 
     get_guild_cfg(GID)["idle_channel"] = 555
     ctx = _ctx("leaderboard")
     await cogs["EconomyCog"].cmd_leaderboard.callback(cogs["EconomyCog"], ctx, "idle")
-    assert _row(ctx.sent_views[0]) == ["🪙 Coins", "🏆 Records", "📊 Levels", "⚔️ Idle RPG", "👑 Roles"]
+    assert _row(ctx.sent_views[0]) == ["💎 Net Worth", "🪙 Coins", "🏆 Records", "📊 Levels", "⚔️ Idle RPG", "👑 Roles"]
     assert ctx.sent_embeds[0].title == "⚔️ Idle RPG Leaderboard"
 
 

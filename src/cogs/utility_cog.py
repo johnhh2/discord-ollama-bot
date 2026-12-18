@@ -317,7 +317,7 @@ class UtilityCog(commands.Cog):
         ))
         lb_lines = ["`!profile [@user]` — Player overview: coins, level, tickets, chess ranks"]
         if on["economy"]:
-            lb_lines.append("`!leaderboard` — Top 10 richest users (`!lb idle` for the idle RPG ladder)")
+            lb_lines.append("`!leaderboard` — Top 10 by net worth (`!lb coins` for wallets, `!lb idle` for the idle RPG ladder)")
         if on["shop"]:
             lb_lines.append("`!roles` — View role thresholds and your progress")
         lb_lines.append("`!levels` — Top 10 users by XP level")

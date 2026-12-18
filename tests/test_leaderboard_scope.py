@@ -1,4 +1,6 @@
-"""!lb scope (server vs global) + the !settings leaderboard default setter.
+"""!lb boards and scope (server vs global) + the !settings leaderboard default setter.
+
+A bare `!lb` shows net worth; `!lb coins` and `!lb idle` pick the other boards.
 
 The currency economy is global (one shared pool keyed by user id). The
 `server` scope filters that pool down to users the guild's member cache can
@@ -84,7 +86,7 @@ async def test_global_scope_includes_non_members(db, monkeypatch):
     await cog.cmd_leaderboard.callback(cog, ctx)
 
     embed = ctx.sent_embeds[-1]
-    assert embed.title == "🪙 Leaderboard"
+    assert embed.title == "💎 Net Worth Leaderboard"
     assert "u1" in embed.description
     assert "u2" in embed.description
     # Non-member name still resolves through the guild member fake or fetch;
@@ -109,7 +111,7 @@ async def test_server_scope_filters_to_members(db, monkeypatch):
     await cog.cmd_leaderboard.callback(cog, ctx, "server")
 
     embed = ctx.sent_embeds[-1]
-    assert embed.title == "🪙 Server Leaderboard"
+    assert embed.title == "💎 Server Net Worth Leaderboard"
     assert "u1" in embed.description
     assert "u3" in embed.description
     assert "u2" not in embed.description
@@ -132,7 +134,7 @@ async def test_default_scope_setting_drives_no_arg_lb(db, monkeypatch):
     await cog.cmd_leaderboard.callback(cog, ctx)  # no scope arg
 
     embed = ctx.sent_embeds[-1]
-    assert embed.title == "🪙 Server Leaderboard"
+    assert embed.title == "💎 Server Net Worth Leaderboard"
     assert "u1" in embed.description
     assert "u2" not in embed.description
 
@@ -154,8 +156,51 @@ async def test_explicit_arg_overrides_default(db, monkeypatch):
     await cog.cmd_leaderboard.callback(cog, ctx, "global")
 
     embed = ctx.sent_embeds[-1]
-    assert embed.title == "🪙 Leaderboard"
+    assert embed.title == "💎 Net Worth Leaderboard"
     assert "u2" in embed.description  # non-member shows in global scope
+
+
+async def test_net_worth_counts_savings_property_and_artifacts(db, monkeypatch):
+    import time
+    from src.artifacts import ARTIFACTS
+    from src.properties import PROPERTIES, property_value
+    _seed_economy({1: 500, 2: 300, 3: 100})
+    _state.economy["users"]["2"]["savings"] = [{"amount": 1_000, "deposited_at": time.time()}]
+    pid = PROPERTIES[0]["id"]
+    monkeypatch.setitem(_state.property_owners, pid, {"owner_id": 3})
+    monkeypatch.setitem(_state.user_artifacts, 1, {ARTIFACTS[0]["id"]: 1})
+    guild = _guild_with_members(1, [1, 2, 3])
+    _state.guild_settings.pop("1", None)
+
+    cog = EconomyCog(bot=_StubBot())
+    ctx = FakeCtx(author=FakeMember(uid=1), guild=guild)
+    await cog.cmd_leaderboard.callback(cog, ctx)
+
+    lines = ctx.sent_embeds[-1].description.split("\n")
+    worths = {1: 500 + ARTIFACTS[0]["cost"], 2: 1_300, 3: 100 + property_value(pid)}
+    order = sorted(worths, key=worths.get, reverse=True)
+    for line, uid in zip(lines, order):
+        assert f"**u{uid}** — {worths[uid]:,} 🪙" in line
+
+
+async def test_coins_board_is_picked_by_word_in_either_position(db, monkeypatch):
+    async def _no_lottery(_gid):
+        return {"players": {}}
+    monkeypatch.setattr("src.cogs.economy_cog.load_lottery", _no_lottery)
+    _seed_economy({1: 500, 2: 300})
+    guild = _guild_with_members(1, [1])
+    _state.guild_settings["1"] = {"leaderboard_default_scope": "server"}
+    cog = EconomyCog(bot=_StubBot())
+
+    ctx = FakeCtx(author=FakeMember(uid=1), guild=guild)
+    await cog.cmd_leaderboard.callback(cog, ctx, "coins")
+    assert ctx.sent_embeds[-1].title == "🪙 Server Coins Leaderboard"
+    assert "u2" not in ctx.sent_embeds[-1].description
+
+    ctx = FakeCtx(author=FakeMember(uid=1), guild=guild)
+    await cog.cmd_leaderboard.callback(cog, ctx, "global", "COINS")
+    assert ctx.sent_embeds[-1].title == "🪙 Coins Leaderboard"
+    assert "u2" in ctx.sent_embeds[-1].description
 
 
 async def test_settings_leaderboard_persists(db):

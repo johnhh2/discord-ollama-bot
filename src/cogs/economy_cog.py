@@ -634,58 +634,79 @@ class EconomyCog(commands.Cog):
         view.message = await ctx.send(embed=await _card(), view=view)
 
 
+    # `!lb <word>` picks a board; the bare form is Net Worth.
+    _LEADERBOARD_WORDS = {
+        "networth": "networth", "worth": "networth", "nw": "networth",
+        "coins": "coins", "coin": "coins", "wallet": "coins", "balance": "coins",
+        "idle": "idle", "irpg": "idle", "idlerpg": "idle",
+    }
+
     @commands.command(name="leaderboard", aliases=["leaderboards", "lb"],
-                      help="Top 10 richest users, by server or globally, or the Idle RPG ladder", usage="[server|global|idle]")
-    async def cmd_leaderboard(self, ctx: commands.Context, scope: str = None):
+                      help="Top 10 by net worth, by server or globally; or the coins or Idle RPG board",
+                      usage="[coins|idle] [server|global]")
+    async def cmd_leaderboard(self, ctx: commands.Context, board: str = None, scope: str = None):
         if ctx.guild is None:
             await ctx.send("Leaderboard is only available in servers.")
             return
 
-        word = scope.lower() if scope else ""
-        if word in ("idle", "irpg", "idlerpg"):
-            await send_rankings(self, ctx, "idle")  # falls back to Coins where the idle RPG is off
+        words = [w.lower() for w in (board, scope) if w]
+        picked = next((self._LEADERBOARD_WORDS[w] for w in words if w in self._LEADERBOARD_WORDS), "networth")
+        if picked == "idle":
+            await send_rankings(self, ctx, "idle")  # falls back to the first board where the idle RPG is off
             return
-        await send_rankings(self, ctx, "coins", scope=word if word in ("server", "global") else None)
+        scoped = next((w for w in words if w in ("server", "global")), None)
+        await send_rankings(self, ctx, picked, scope=scoped)
 
-    async def _leaderboard_embed(self, ctx: commands.Context, scope: str) -> discord.Embed:
-        server_only = scope == "server"
-
-        lottery = await load_lottery(ctx.guild.id)
-        lottery_players = lottery.get("players", {})
-        ranked = sorted(
-            ((k, v) for k, v in state.economy["users"].items() if v["balance"] > 0 or k in lottery_players),
-            key=lambda x: x[1]["balance"], reverse=True
-        )
-        # Server scope filters the global economy down to this guild's cached
-        # members.
-        if server_only:
-            ranked = [(k, v) for k, v in ranked if ctx.guild.get_member(int(k)) is not None]
-        sorted_users = ranked[:10]
-
-        title = "🪙 Server Leaderboard" if server_only else "🪙 Leaderboard"
-        if not sorted_users:
-            empty_msg = "No members on the leaderboard yet." if server_only else "No users yet."
-            return emb(title, empty_msg, C_GREEN)
-        medals = ["🥇", "🥈", "🥉"]
-
-        async def resolve_name(uid_str: str) -> str:
-            uid_int = int(uid_str)
-            member = await fetch_member(ctx.guild, uid_int)
+    async def _ranked_lines(self, ctx: commands.Context, ranked: list[tuple[int, str]]) -> list[str]:
+        """`ranked` is (uid, the line's text after the name), best first."""
+        async def resolve_name(uid: int) -> str:
+            member = await fetch_member(ctx.guild, uid)
             if member:
                 return member.display_name
             try:
-                user = await self.bot.fetch_user(uid_int)
-                return user.display_name
+                return (await self.bot.fetch_user(uid)).display_name
             except (discord.NotFound, discord.HTTPException):
-                return f"User {uid_str}"
+                return f"User {uid}"
 
-        names = await asyncio.gather(*(resolve_name(uid_str) for uid_str, _ in sorted_users))
-        lines = []
-        for i, (name, (uid_str, data)) in enumerate(zip(names, sorted_users)):
-            prefix = medals[i] if i < 3 else f"{i + 1}."
+        names = await asyncio.gather(*(resolve_name(uid) for uid, _ in ranked))
+        medals = ["🥇", "🥈", "🥉"]
+        return [f"{medals[i] if i < 3 else f'{i + 1}.'} **{name}** — {text}"
+                for i, (name, (_uid, text)) in enumerate(zip(names, ranked))]
+
+    @staticmethod
+    def _in_scope(ctx: commands.Context, scope: str, uid: int) -> bool:
+        # Balances are global; server scope keeps this guild's cached members.
+        return scope != "server" or ctx.guild.get_member(uid) is not None
+
+    async def _net_worth_embed(self, ctx: commands.Context, scope: str) -> discord.Embed:
+        from src.property_supply import user_net_worths
+        worths = user_net_worths()
+        ranked = sorted(((uid, w) for uid, w in worths.items() if w > 0 and self._in_scope(ctx, scope, uid)),
+                        key=lambda x: x[1], reverse=True)[:10]
+        title = "💎 Server Net Worth Leaderboard" if scope == "server" else "💎 Net Worth Leaderboard"
+        if not ranked:
+            return emb(title, "No members on the leaderboard yet." if scope == "server" else "No users yet.", C_GREEN)
+        lines = await self._ranked_lines(ctx, [(uid, f"{w:,} 🪙") for uid, w in ranked])
+        lines.append("\n*Wallet + savings + properties + artifacts · `!lb coins` for wallets alone*")
+        return emb(title, "\n".join(lines), C_GREEN)
+
+    async def _leaderboard_embed(self, ctx: commands.Context, scope: str) -> discord.Embed:
+        lottery = await load_lottery(ctx.guild.id)
+        lottery_players = lottery.get("players", {})
+        ranked = sorted(
+            ((k, v) for k, v in state.economy["users"].items()
+             if (v["balance"] > 0 or k in lottery_players) and self._in_scope(ctx, scope, int(k))),
+            key=lambda x: x[1]["balance"], reverse=True
+        )[:10]
+
+        title = "🪙 Server Coins Leaderboard" if scope == "server" else "🪙 Coins Leaderboard"
+        if not ranked:
+            return emb(title, "No members on the leaderboard yet." if scope == "server" else "No users yet.", C_GREEN)
+
+        def text(uid_str: str, data: dict) -> str:
             tickets = lottery_players.get(uid_str, 0)
-            ticket_str = f" • {tickets:,} 🎟️" if tickets else ""
-            lines.append(f"{prefix} **{name}** — {data['balance']:,} 🪙{ticket_str}")
+            return f"{data['balance']:,} 🪙" + (f" • {tickets:,} 🎟️" if tickets else "")
+        lines = await self._ranked_lines(ctx, [(int(k), text(k, v)) for k, v in ranked])
         return emb(title, "\n".join(lines), C_GREEN)
 
     async def _idle_leaderboard(self, ctx: commands.Context) -> discord.Embed:

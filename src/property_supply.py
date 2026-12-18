@@ -40,7 +40,7 @@ import time
 from src import state
 from src.properties import (
     PROPERTIES_BY_ID, PROPERTY_BASE_MAX_OWNED, PROPERTY_RELEASE_ORDER,
-    copy_id, is_released, max_owned, register_copy, total_owned_property_value,
+    copy_id, is_released, max_owned, property_value, register_copy,
 )
 
 OWNED_ANCHOR = 40
@@ -79,21 +79,35 @@ def copy_threshold(tier: int, k: int) -> float:
     return RELEASE_THRESHOLDS[tier][-1] + (k + 1) * step + 0.3 * step * roll
 
 
-def economy_net_worth(now: float | None = None) -> int:
-    """Wallets + savings (with interest to date) + property book value +
-    artifacts at catalog cost, bot-wide."""
+def _net_worth_by_user(now: float) -> dict[int, float]:
     from src.artifacts import ALL_ARTIFACTS
     from src.economy import savings_growth
-    now = time.time() if now is None else now
-    wallets = savings = 0.0
+    worth: dict[int, float] = {}
     for uid_str, u in state.economy["users"].items():
-        wallets += u.get("balance", 0) or 0
-        for e in u.get("savings", []):
-            savings += e["amount"] * savings_growth(e["deposited_at"], now, int(uid_str))
+        uid = int(uid_str)
+        worth[uid] = (u.get("balance", 0) or 0) + sum(
+            e["amount"] * savings_growth(e["deposited_at"], now, uid) for e in u.get("savings", []))
+    for pid, row in state.property_owners.items():
+        if pid in PROPERTIES_BY_ID:
+            owner = int(row["owner_id"])
+            worth[owner] = worth.get(owner, 0) + property_value(pid, row)
     costs = {a["id"]: a["cost"] for a in ALL_ARTIFACTS}
-    artifacts = sum(costs.get(aid, 0) * qty
-                    for owned in state.user_artifacts.values() for aid, qty in owned.items())
-    return int(wallets + savings + total_owned_property_value() + artifacts)
+    for uid, owned in state.user_artifacts.items():
+        worth[int(uid)] = worth.get(int(uid), 0) + sum(costs.get(aid, 0) * qty for aid, qty in owned.items())
+    return worth
+
+
+def user_net_worths(now: float | None = None) -> dict[int, int]:
+    """Each player's wallet + savings (with interest to date) + property
+    book value + artifacts at catalog cost: the `!lb` Net Worth board."""
+    now = time.time() if now is None else now
+    return {uid: int(w) for uid, w in _net_worth_by_user(now).items()}
+
+
+def economy_net_worth(now: float | None = None) -> int:
+    """`user_net_worths` summed bot-wide."""
+    now = time.time() if now is None else now
+    return int(sum(_net_worth_by_user(now).values()))
 
 
 def owned_deed_count() -> int:

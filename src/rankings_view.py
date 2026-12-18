@@ -21,13 +21,14 @@ RANKINGS_TIMEOUT = 300.0
 
 # (key, label, the command whose feature switch gates it)
 BOARDS = (
+    ("networth", "💎 Net Worth", "leaderboard"),
     ("coins", "🪙 Coins", "leaderboard"),
     ("records", "🏆 Records", "records"),
     ("levels", "📊 Levels", "levels"),
     ("idle", "⚔️ Idle RPG", "leaderboard"),
     ("roles", "👑 Roles", "roles"),
 )
-SCOPED = ("coins", "records")  # the boards with a Server / Global choice
+SCOPED = ("networth", "coins", "records")  # the boards with a Server / Global choice
 SCOPES = (("Server", "server"), ("Global", "global"))
 
 
@@ -56,6 +57,8 @@ async def render(owner, ctx, board: str, scope: str, section: str) -> discord.Em
         return await economy._records_embed(ctx, scope, section)
     if board == "idle":
         return await economy._idle_leaderboard(ctx)
+    if board == "networth":
+        return await economy._net_worth_embed(ctx, scope)
     return await economy._leaderboard_embed(ctx, scope)
 
 
@@ -89,9 +92,9 @@ class RankingsView(ui.View):
         if board not in dict(self.boards):
             board = self.boards[0][0] if self.boards else board
         self.board = board
-        # Each scoped board keeps its own scope: a bare !lb opens on the server's default.
-        self.scopes = {"coins": get_guild_cfg(ctx.guild.id).get("leaderboard_default_scope", "global"),
-                       "records": "server"}
+        # Each scoped board keeps its own scope: !lb's boards open on the server's default.
+        lb_scope = get_guild_cfg(ctx.guild.id).get("leaderboard_default_scope", "global")
+        self.scopes = {"networth": lb_scope, "coins": lb_scope, "records": "server"}
         if scope and board in SCOPED:
             self.scopes[board] = scope
         self.section = section
@@ -103,11 +106,13 @@ class RankingsView(ui.View):
         if self.board == "records":
             from src.cogs.economy_cog import EconomyCog
             self.add_item(_SectionSelect(EconomyCog.RECORD_SECTIONS, self.section))
-        for key, label in self.boards:
-            self.add_item(_Button(label, key == self.board, 1, lambda i, k=key: self._pick_board(i, k)))
+        # Five buttons fit a row, so the boards wrap and the scopes go below them.
+        for n, (key, label) in enumerate(self.boards):
+            self.add_item(_Button(label, key == self.board, 1 + n // 5, lambda i, k=key: self._pick_board(i, k)))
+        scope_row = 1 + (len(self.boards) + 4) // 5
         if self.board in SCOPED:
             for label, value in SCOPES:
-                self.add_item(_Button(label, value == self.scopes[self.board], 2,
+                self.add_item(_Button(label, value == self.scopes[self.board], scope_row,
                                       lambda i, v=value: self._pick_scope(i, v)))
 
     async def embed(self) -> discord.Embed:
