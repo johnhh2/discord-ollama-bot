@@ -88,14 +88,16 @@ pytest -q                                              # no Discord token or Oll
 pytest tests/test_bot.py::TestHandValue::test_blackjack
 ```
 
-CI (GitHub and Gitea Actions, `.github/workflows/`) runs these; run them locally before committing:
+CI (GitHub and Gitea Actions, `.github/workflows/`) and the pre-commit hook run the same checks. Each command lives once in [tools/checks.sh](tools/checks.sh); run one with `sh tools/checks.sh <check>`:
 
-- `ruff check src/ tests/` (rules in `pyproject.toml`)
-- `gitleaks detect --source . --redact --verbose --exit-code 1` (full history)
-- `bandit -r src/ --severity-level medium` (low-severity findings are allowed on purpose)
-- `pip-audit -r requirements.lock --strict $(grep -v '^#' .pip-audit-ignore | sed 's/^/--ignore-vuln /')`
-- `trivy image bot:ci --severity CRITICAL --ignore-unfixed` (reads `.trivyignore`)
-- `pytest -q`
+- `ruff`, `bandit`, `pip-audit`, and `mcp-ruff`, `mcp-bandit`, `mcp-pip-audit` for `botmcp/` (ruff rules in `pyproject.toml`; low-severity bandit findings are allowed on purpose)
+- `gitleaks-history` in CI, `gitleaks-staged` in the hook
+- CI only, so run them yourself before committing: `pytest -q` and `trivy image bot:ci --severity CRITICAL --ignore-unfixed` (reads `.trivyignore`)
+
+**Pre-commit hook:** enable it once per clone with `git config core.hooksPath tools/hooks` (this replaces `.git/hooks`, which holds only unused Git LFS hooks). It runs `PRECOMMIT_CHECKS` on a copy of the index, so unstaged edits can't fail or pass a commit, then gitleaks on the staged diff. Tools come from PATH, then `.venv-sec`, then winget's gitleaks. pip-audit looks advisories up online, so an offline commit fails; `--no-verify` skips the hook.
+
+- **A new gate check goes in `checks.sh`** and CI calls it by name, never inline. Add it to `PRECOMMIT_CHECKS` unless it's too slow for every commit. `tests/test_quality_gate.py` fails otherwise.
+- **pip-audit runs with `--disable-pip`**, auditing the hash-pinned versions as written, so it works on Windows and for the 3.12 sidecar lock.
 
 An advisory whose only fix needs Python 3.11+ (pillow 13, dnspython 2.9) goes in `.pip-audit-ignore` with its reason and every alias, and in `.trivyignore` under Trivy's id. Never drop `--strict`. Clear both files when the runtime moves past 3.10.
 

@@ -29,23 +29,22 @@ jobs:
           pip install pytest pytest-asyncio ruff bandit pip-audit
 
       - name: Lint
-        run: ruff check src/ tests/
+        run: sh tools/checks.sh ruff
 
       - name: Gitleaks (secret scan)
         run: |
           GITLEAKS_VERSION=8.30.1
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
             | sudo tar -xz -C /usr/local/bin gitleaks
-          gitleaks detect --source . --redact --verbose --exit-code 1
+          sh tools/checks.sh gitleaks-history
 
       - name: Bandit (security lint)
-        run: bandit -r src/ --severity-level medium
+        run: sh tools/checks.sh bandit
 
       - name: pip-audit (CVE scan)
         # .pip-audit-ignore lists the advisories whose only fix needs a newer
         # Python than the bot runs on, each with its reason.
-        run: |
-          pip-audit -r requirements.lock --strict $(grep -v '^#' .pip-audit-ignore | sed 's/^/--ignore-vuln /')
+        run: sh tools/checks.sh pip-audit
 
       - name: Run tests
         run: pytest -q
@@ -106,13 +105,13 @@ jobs:
           pip install pytest pytest-asyncio ruff bandit pip-audit
 
       - name: Lint
-        run: ruff check botmcp/
+        run: sh tools/checks.sh mcp-ruff
 
       - name: Bandit (security lint)
-        run: bandit -r botmcp/ --severity-level medium -x botmcp/tests
+        run: sh tools/checks.sh mcp-bandit
 
       - name: pip-audit (CVE scan)
-        run: pip-audit -r botmcp/requirements.lock --strict
+        run: sh tools/checks.sh mcp-pip-audit
 
       - name: Run tests
         run: pytest -q botmcp/tests

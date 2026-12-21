@@ -63,23 +63,19 @@ These hold across the codebase. Each one exists because breaking it caused a bug
 
 `pytest -q` runs the whole suite (about 2,900 tests) with no token, database server or Ollama. Every push to `main` and every pull request runs these gates in [ci.yml](../.github/workflows/ci.yml):
 
-- `ruff check src/ tests/`
-- `gitleaks detect` over the full history
-- `bandit -r src/ --severity-level medium`
-- `pip-audit --strict` against the hash-pinned `requirements.lock`
+- ruff, bandit and pip-audit (against the hash-pinned locks), for the bot and for the MCP sidecar
+- gitleaks over the full history
 - `pytest`
 - a container build and a Trivy scan of it
 
 CI then publishes the image Trivy scanned, not a rebuild, to GHCR. A `v*` tag moves the branch Portainer polls, so the server needs no inbound ports ([deploying](deploying.md)).
 
-To run the Python gates locally (gitleaks and Trivy are separate binaries):
+CI and a pre-commit hook run the same gate commands from [tools/checks.sh](../tools/checks.sh). The hook runs everything but the full-history secret scan, `pytest` and Trivy, on exactly the staged files (gitleaks and Trivy are separate binaries):
 
 ```bash
 pip install ruff bandit pip-audit
-ruff check src/ tests/
-bandit -r src/ --severity-level medium
-pip-audit -r requirements.lock --strict $(grep -v '^#' .pip-audit-ignore | sed 's/^/--ignore-vuln /')
-gitleaks detect --source . --redact --exit-code 1
+git config core.hooksPath tools/hooks     # once per clone
+sh tools/checks.sh ruff bandit pip-audit  # or run any check by name
 ```
 
 Suites worth reading:

@@ -1,0 +1,36 @@
+#!/bin/sh
+# Pre-commit half of the quality gate (CI is the other): the tools/checks.sh
+# checks, run on exactly what is being committed. Read-only.
+# Enable once per clone: git config core.hooksPath tools/hooks
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
+# Tools come from PATH, then this repo's .venv-sec (so commits from an editor
+# without the venv active still find them), then winget's gitleaks.
+# $PWD, not rev-parse's C:/ path, whose colon would split PATH.
+for d in "$PWD/.venv-sec/Scripts" "$PWD/.venv-sec/bin"; do
+  if [ -d "$d" ]; then PATH="$PATH:$d"; fi
+done
+if ! command -v gitleaks >/dev/null 2>&1 && [ -n "${LOCALAPPDATA:-}" ]; then
+  for gl in "$LOCALAPPDATA"/Microsoft/WinGet/Packages/Gitleaks.Gitleaks_*/gitleaks.exe; do
+    if [ -x "$gl" ]; then PATH="$PATH:$(dirname "$gl")"; fi
+  done
+fi
+missing=""
+for tool in ruff bandit pip-audit gitleaks; do
+  command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+done
+if [ -n "$missing" ]; then
+  echo "pre-commit: missing$missing; install with: pip install ruff bandit pip-audit (gitleaks: winget install Gitleaks.Gitleaks)" >&2
+  exit 1
+fi
+
+# Check the index, not the working tree, so unstaged edits can neither fail
+# nor pass the commit. checkout-index honours the GIT_INDEX_FILE git sets.
+snap=$(mktemp -d)
+trap 'rm -rf "$snap"' EXIT
+git checkout-index -a --prefix="$snap/"
+
+(cd "$snap" && sh tools/checks.sh $(sh tools/checks.sh --precommit))
+sh "$snap/tools/checks.sh" gitleaks-staged
