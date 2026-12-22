@@ -5,7 +5,7 @@ pays out of the guild's weekly budget (EVENT_WEEKLY_BUDGET), kept in the
 guild_settings blob as cfg["event_budget"] = {"week": <Monday's date>,
 "spent": n} — no table, like the dailies keep list. The week runs Monday to
 Monday on the 5am CT gameplay-day boundary. Every 🪙 reaction claims the
-per-reaction amount synchronously (see CLAUDE.md: Concurrency), and the event
+per-reaction amount synchronously (see AGENTS.md: Concurrency), and the event
 ends as soon as the budget can't cover another reaction, so one reaction can
 never overdraw it.
 """

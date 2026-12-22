@@ -1,5 +1,5 @@
 """The pre-commit hook and CI run the same quality-gate checks, each defined
-once in tools/checks.sh (see CLAUDE.md: Tests and CI)."""
+once in tools/checks.sh (see AGENTS.md: Tests and CI)."""
 import re
 from pathlib import Path
 

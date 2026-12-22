@@ -61,7 +61,7 @@ ENROLL_PER_TICK = 3
 SEEN_SAVE_SECS = 300            # how stale the persisted last_seen may get
 THREAD_AUTO_ARCHIVE_MINUTES = 10080   # Discord's maximum; a send un-archives the thread anyway
 THREAD_NAME_MAX = 100
-# Discord allows two renames per thread per ten minutes (see CLAUDE.md:
+# Discord allows two renames per thread per ten minutes (see AGENTS.md:
 # Gambling threads) — titles are brought up to date by the tick, never inline.
 RENAME_INTERVAL = 300.0
 # The standings board is one edited message, so it is cheap — but a channel
@@ -1544,7 +1544,7 @@ class IdleCog(commands.Cog):
                     return
                 picked = values["amount"]
             # Re-read the purse: the prompt was a long await and the character
-            # keeps playing (see CLAUDE.md: Idle RPG, markets).
+            # keeps playing (see AGENTS.md: Idle RPG, markets).
             char = await self._own_char(ctx)
             if char is None:
                 return
@@ -1671,7 +1671,7 @@ class IdleCog(commands.Cog):
                 "📜 Hunt", f"The board in {town} has nothing for you for another {format_duration(wait)}.", C_GREY))
             return
         # Claimed here, before the save: the tick can't run between (see
-        # CLAUDE.md: Idle RPG — _advance is synchronous), but a second press
+        # AGENTS.md: Idle RPG — _advance is synchronous), but a second press
         # of the button could.
         note = rpg.take_hunt(uid, char, self.rng, self._namer(ctx.guild), now)
         await persistence.save_idle_character(gid, uid)

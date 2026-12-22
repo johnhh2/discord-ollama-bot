@@ -360,7 +360,7 @@ def extend_insurance(uid: int, days: int, tier: str | None = None, kind: str = "
     """Extend the user's bot-wide insurance of type `kind` by `days` × 24h,
     from the current expiry when coverage is still active (so renewals keep
     coverage continuous), else from now. Synchronous on purpose — callers
-    stamp before their first await (see CLAUDE.md on per-user command races).
+    stamp before their first await (see AGENTS.md on per-user command races).
     Returns the new expiry ts. Caller is responsible for save_insurance().
 
     `tier` sets the policy's tier (the whole remaining coverage moves to it —
@@ -480,7 +480,7 @@ async def sweep_insurance_subs() -> None:
     if prior == today:
         return
     # Claim the day synchronously before any await — a boot sweep and the
-    # minute loop must not both charge (see CLAUDE.md on command races).
+    # minute loop must not both charge (see AGENTS.md on command races).
     state.economy["last_insurance_sweep"] = today
     from src.persistence import save_insurance_sweep_day
     await save_insurance_sweep_day()

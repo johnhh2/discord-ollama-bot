@@ -359,7 +359,7 @@ class UtilityCog(commands.Cog):
         if MC_SERVER_HOST or VRISING_SERVER_HOST or VINTAGESTORY_SERVER_HOST:
             fun_lines.append("`!servers` — Which game servers are up, with players and version")
         # The block shop is off until a server admin switches it on, and
-        # needs the console configured (see CLAUDE.md: Minecraft block shop).
+        # needs the console configured (see AGENTS.md: Minecraft block shop).
         if MC_CONSOLE_HOST and MC_CONSOLE_PASSWORD and ctx.guild and get_guild_cfg(ctx.guild.id).get("mc_shop"):
             fun_lines.append("`!mc shop` — Sell ores and buy building blocks on the Minecraft server for 🟫 blocks")
         fun_lines.append("`!tips` — Show a random tip about hidden commands")

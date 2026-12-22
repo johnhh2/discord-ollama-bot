@@ -1216,7 +1216,7 @@ class World(NamedTuple):
 # blood moon is rolled at 21:00 and nothing else, their invasion at 13:00,
 # their power hour warned at 13:30. An event that can only begin when it makes
 # sense reads as a world with a clock rather than a shuffled bag. Hours are CT
-# (the bot's day boundary — see CLAUDE.md: Timezones), and the storm keeps
+# (the bot's day boundary — see AGENTS.md: Timezones), and the storm keeps
 # none: weather happens whenever it likes, which also guarantees that every
 # hour has at least one thing that could occur.
 WORLD_EVENTS = {

@@ -262,7 +262,7 @@ async def test_concurrent_buys_charge_once(db, monkeypatch):
     """Two concurrent buys of the same item: the confirm await is a real
     yield point, so both pass the pre-confirm checks — the post-confirm
     re-check + synchronous spend must still resolve to one unlock, one
-    charge (see CLAUDE.md on per-user command races)."""
+    charge (see AGENTS.md on per-user command races)."""
     uid = 6209
     _give_elo(uid, 20_000)
 

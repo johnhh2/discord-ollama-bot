@@ -53,7 +53,7 @@ class VoiceCog(commands.Cog):
     # `/subscribe channel [channel]` beside `/subscribe ignore`. The project
     # converter (name substring, like member lookup) makes the slash option a
     # text box rather than Discord's channel picker — the same trade as
-    # OptionalMember, see CLAUDE.md: Slash commands.
+    # OptionalMember, see AGENTS.md: Slash commands.
     @commands.hybrid_group(name="subscribe", aliases=["ping"], invoke_without_command=True, fallback="channel",
                            description="DM me when a voice channel goes from empty to active, or list your subscriptions",
                            help="Toggle a DM when a voice channel goes from empty to active, or list your subscriptions",

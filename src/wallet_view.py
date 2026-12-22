@@ -41,7 +41,7 @@ class WalletView(ui.View):
             self.add_item(_ShopButton())
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        # The card is public and any member may press it; see CLAUDE.md: Blocklist.
+        # The card is public and any member may press it; see AGENTS.md: Blocklist.
         return not is_silenced(interaction.user.id, interaction.guild_id)
 
     async def run(self, interaction: discord.Interaction, command, args: tuple, *, content: str) -> None:

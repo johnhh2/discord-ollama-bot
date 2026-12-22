@@ -11,7 +11,7 @@ an arrest on a success (the thief keeps the loot). One success per thief
 per gameplay day.
 
 Everything here is a pure read or a synchronous mutation of `state`, so a
-caller can gate and claim with no await in between (see CLAUDE.md:
+caller can gate and claim with no await in between (see AGENTS.md:
 Concurrency).
 """
 from __future__ import annotations

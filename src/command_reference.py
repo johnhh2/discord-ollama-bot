@@ -1,5 +1,5 @@
 """The command reference the AI is given when it answers as itself
-(see CLAUDE.md: AI command reference).
+(see AGENTS.md: AI command reference).
 
 Built from the live command tree on every request, so it can't drift from
 the code: a command is listed because it is registered, and its line is its

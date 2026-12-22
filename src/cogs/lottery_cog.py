@@ -316,7 +316,7 @@ class LotteryCog(commands.Cog):
         an unlocked save clobbers.
 
         The once-a-day / per-lottery gates live with the CALLERS, which must
-        claim them synchronously before awaiting (see CLAUDE.md concurrency
+        claim them synchronously before awaiting (see AGENTS.md concurrency
         rules) and roll them back if this returns an error.
 
         Returns {"error": "funds", "cost": n} on failure, else the purchase

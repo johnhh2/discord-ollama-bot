@@ -3,7 +3,7 @@
 `!chess`, `!puzzle`, `!count` / `!counter` and the free `!flip` carry one, and
 so does a finished `!steal` / `!mug` (src/crime_result.py).
 A button with `fields` opens a modal first; either way the press ends in the
-command's own callback through `forwarding` (see CLAUDE.md: Buttons that run
+command's own callback through `forwarding` (see AGENTS.md: Buttons that run
 commands), for the presser, after `refusal_for` and `is_silenced`. `build`
 turns the modal's values into the command's arguments; the converters don't
 run on a direct call, so it passes Members, not mentions. Invoker-only, since

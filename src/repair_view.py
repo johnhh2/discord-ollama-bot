@@ -1,6 +1,6 @@
 """The Repair button on a property theft's owner ping.
 
-A press is the owner typing `!assets repair <deed>` (see CLAUDE.md: Buttons
+A press is the owner typing `!assets repair <deed>` (see AGENTS.md: Buttons
 that run commands), so the confirm prompt, the insurance split and the
 synchronous claim are the command's. Not persistent: after a restart or the
 timeout the typed command still works.

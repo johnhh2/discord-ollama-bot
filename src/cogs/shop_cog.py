@@ -152,7 +152,7 @@ def _targeted_buy_used(uid: int, item: str) -> bool:
 
 
 async def _claim_targeted_buy(ctx: commands.Context, item: str) -> "tuple[bool, str | None]":
-    """Claim today's buy of *item* before the charge (see CLAUDE.md: Concurrency).
+    """Claim today's buy of *item* before the charge (see AGENTS.md: Concurrency).
 
     Returns (claimed, prior day); hand the prior day to _release_targeted_buy on failure.
     """
@@ -694,7 +694,7 @@ class ShopCog(commands.Cog):
         ):
             return
 
-        # Claim synchronously after the confirm wait (see CLAUDE.md on per-user
+        # Claim synchronously after the confirm wait (see AGENTS.md on per-user
         # command races): a second concurrent sell sees the copy gone and bails,
         # so one artifact can't be paid out twice.
         owned = state.user_artifacts.setdefault(uid, {})
@@ -744,7 +744,7 @@ class ShopCog(commands.Cog):
 
         # Gate-and-claim runs synchronously before the charge await so a
         # second concurrent !artifacts buy sees the claim and bails instead
-        # of double-charging (see CLAUDE.md on per-user command races). The
+        # of double-charging (see AGENTS.md on per-user command races). The
         # owned re-check also covers drift during the confirm wait.
         owned = state.user_artifacts.setdefault(uid, {})
         prior = owned.get(art["id"], 0)
@@ -2555,7 +2555,7 @@ class ShopCog(commands.Cog):
             neighbor_rank, neighbor_id = min(candidates, key=lambda x: x[0])
 
         # Swap both ranks synchronously, before any await, so a sibling
-        # invocation never sees half a swap (see CLAUDE.md on per-user
+        # invocation never sees half a swap (see AGENTS.md on per-user
         # command races).
         state.bot_role_ranks[(ctx.guild.id, role.id)] = neighbor_rank
         state.bot_role_ranks[(ctx.guild.id, neighbor_id)] = my_rank

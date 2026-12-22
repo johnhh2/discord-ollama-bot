@@ -170,7 +170,7 @@ async def run_property_release(now: float | None = None) -> tuple[list[str], int
     prior = state.economy.get("last_property_release")
     if prior == today:
         return [], max_owned()
-    # Claim the day before any await (see CLAUDE.md: Concurrency).
+    # Claim the day before any await (see AGENTS.md: Concurrency).
     state.economy["last_property_release"] = today
     if prior is None:
         await save_property_supply_meta()

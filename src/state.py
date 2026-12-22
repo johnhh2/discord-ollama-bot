@@ -100,7 +100,7 @@ gambler_streak: dict = {}
 # global: the gate sums a user's rows across all guilds for the period
 # (cumulative monthly ceiling — see chess_ticket_ceiling in
 # src/cogs/lottery_cog.py). Gate checks claim these synchronously (see
-# CLAUDE.md concurrency rules). Source of truth is the
+# AGENTS.md concurrency rules). Source of truth is the
 # lottery_ticket_grants table; loaded at boot.
 lottery_ticket_grants: dict = {}
 # {uid_str: {"date": "YYYY-MM-DD", "count": int}} — sequential-day streak of

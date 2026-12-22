@@ -5,7 +5,7 @@ health server through the bot's network namespace and has no other way to
 see what is live in this process. Everything here is an allowlist: counts,
 ids, timings and switches. Nothing a user typed (puzzle answers, AI
 histories, bounty conditions, heist embeds) and no discord.py objects leave
-this module — see CLAUDE.md: Read-only MCP sidecar.
+this module — see AGENTS.md: Read-only MCP sidecar.
 
 Pure functions of `state` and `bot`; no awaits, no DB.
 """

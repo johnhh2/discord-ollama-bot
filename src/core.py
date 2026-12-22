@@ -210,7 +210,7 @@ def create_bot() -> commands.Bot:
             return True
         from src.permissions import check_command_permission, is_silenced, PermissionDenied
         # A slash invocation never passes through on_message, where the
-        # blocklist is otherwise enforced (see CLAUDE.md: Blocklist). Silent,
+        # blocklist is otherwise enforced (see AGENTS.md: Blocklist). Silent,
         # like on_message and the panel slash commands.
         if is_silenced(ctx.author.id, ctx.guild.id if ctx.guild else None):
             raise PermissionDenied()

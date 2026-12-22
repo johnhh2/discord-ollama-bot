@@ -1,6 +1,6 @@
 """Measure the !idle monster-fight balance against the current constants.
 
-CLAUDE.md asks for this before changing MOB_WIN_CLOCK_DIVISOR, the monster
+AGENTS.md asks for this before changing MOB_WIN_CLOCK_DIVISOR, the monster
 tiers, the gold rates or Pace.mob_fights_per_day, because those were set by
 simulation and not by argument. It runs the real rules — no model of them —
 so whatever the bot does, this does.

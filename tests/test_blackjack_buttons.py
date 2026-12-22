@@ -294,7 +294,7 @@ async def test_pending_hand_is_not_playable(db):
 def _yielding_charge(monkeypatch):
     """Make shop_charge yield to the event loop before charging, so two
     actions racing through the double's charge window really interleave
-    (the sqlite fake is synchronous — see CLAUDE.md)."""
+    (the sqlite fake is synchronous — see AGENTS.md)."""
     real = bj.shop_charge
 
     async def _charge(ctx, uid, cost, **kw):

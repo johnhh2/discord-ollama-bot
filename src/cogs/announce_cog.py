@@ -3,7 +3,7 @@
 The text goes to a Wyoming text-to-speech server (src/tts.py), the PCM comes
 back, and the bot joins the channel, plays it and leaves. An attached audio
 file is played instead of text (src/audio_files.py, ffmpeg) through the same
-player. Off until WYOMING_TTS_HOST is set. Rules in CLAUDE.md: Voice
+player. Off until WYOMING_TTS_HOST is set. Rules in AGENTS.md: Voice
 announcements.
 
 `!adminannounce` is the free admin command (text, files, YouTube). `!shop
@@ -105,7 +105,7 @@ class AnnounceCog(commands.Cog):
         if tts is None and WYOMING_TTS_HOST:
             tts = WyomingTTS(WYOMING_TTS_HOST, WYOMING_TTS_PORT, WYOMING_TTS_VOICE)
         self.tts = tts
-        self._busy: set[int] = set()  # guilds with an announcement in progress (see CLAUDE.md: Concurrency)
+        self._busy: set[int] = set()  # guilds with an announcement in progress (see AGENTS.md: Concurrency)
         self._owner: dict[int, int] = {}  # guild → who started it; the paid `stop` is theirs (or an admin's)
         self._playing: dict[int, discord.VoiceClient] = {}  # guild → the client mid-clip, for `stop`
         self._stop: set[int] = set()  # guilds whose running announcement was told to stop
@@ -135,7 +135,7 @@ class AnnounceCog(commands.Cog):
         self.update_ytdlp_daily.cancel()
 
     # YouTube changes break old yt-dlp within weeks; the binary updates
-    # itself (see CLAUDE.md: Voice announcements). Daily here, and once more
+    # itself (see AGENTS.md: Voice announcements). Daily here, and once more
     # after a failed resolve in _fetch_youtube.
     @tasks.loop(hours=24)
     async def update_ytdlp_daily(self):

@@ -8,7 +8,7 @@ Anything else is deleted CHESS_CLEAN_TTL after it was posted; a kept message
 is checked again every TTL until its game ends.
 
 The menu's buttons are persistent (registered in ChessCog.cog_load) and run
-the typed `!chessbot` / `!chess @user` for the presser (see CLAUDE.md:
+the typed `!chessbot` / `!chess @user` for the presser (see AGENTS.md:
 Buttons that run commands). Notation help is a private reply.
 """
 from __future__ import annotations

@@ -569,7 +569,7 @@ class _PlayBotButton(discord.ui.Button):
         view: _BotLadderView = self.view  # type: ignore[assignment]
         if not await view._owned_by(interaction):
             return
-        # Blocklist gate (see CLAUDE.md): a click starts a game without any
+        # Blocklist gate (see AGENTS.md): a click starts a game without any
         # message passing on_message, and a ban may have landed since the
         # menu was posted. The double-click guard runs before any await so
         # two fast clicks can't both launch.
@@ -861,7 +861,7 @@ class ChessCog(commands.Cog):
                 ))
                 return
             # Gate-and-claim with no await in between (see the concurrency
-            # notes in CLAUDE.md): two concurrent starts can't both pass.
+            # notes in AGENTS.md): two concurrent starts can't both pass.
             today = _ct_today()
             if self._bot_chess_day_by_uid.get(uid) == today:
                 await ctx.send(embed=emb(
@@ -1357,7 +1357,7 @@ class ChessCog(commands.Cog):
         # owned re-check covers drift during the wait, and spend_chess_elo's
         # balance check + deduction has no await between them, so a second
         # concurrent buy sees the spent Elo / the unlock and bails instead
-        # of double-charging (see CLAUDE.md on per-user command races).
+        # of double-charging (see AGENTS.md on per-user command races).
         if has_chess_unlock(uid, item["id"]):
             await ctx.send(embed=emb("♟️ Already Yours", f"You already have **{item['name']}**.", C_PURPLE))
             return

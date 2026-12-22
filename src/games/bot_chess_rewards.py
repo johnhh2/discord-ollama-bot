@@ -105,7 +105,7 @@ def chess_elo_balance(user_id: int) -> int:
 def spend_chess_elo(user_id: int, amount: int) -> bool:
     """Consume `amount` spendable Elo. Synchronous gate-and-claim (no await
     between the balance check and the mutation), so concurrent purchases
-    can't double-spend — see CLAUDE.md on per-user command races. The caller
+    can't double-spend — see AGENTS.md on per-user command races. The caller
     persists with save_chess_user_stats."""
     if amount < 0:
         return False

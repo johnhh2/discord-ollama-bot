@@ -5,7 +5,7 @@ dimension. `!settings interest` picks a mode and optionally how far into it
 to start (`state.bot_settings`). The rate falls from its start to its end,
 slowly at first and fastest near the end (`CURVE_SHAPE`), then holds the
 end rate. With no mode set, the flat rates apply.
-See CLAUDE.md: Interest curves.
+See AGENTS.md: Interest curves.
 """
 from __future__ import annotations
 

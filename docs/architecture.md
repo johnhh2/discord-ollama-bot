@@ -1,6 +1,6 @@
 # Architecture
 
-How the bot is put together, for anyone reading or changing the code. [CLAUDE.md](../CLAUDE.md) has the full set of rules each subsystem follows; this page is the overview.
+How the bot is put together, for anyone reading or changing the code. [AGENTS.md](../AGENTS.md) has the full set of rules each subsystem follows; this page is the overview.
 
 ## Overview
 

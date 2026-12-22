@@ -257,7 +257,7 @@ async def test_bot_turn_render_uses_human_cosmetics(db, monkeypatch):
         return None
     monkeypatch.setattr(_chess_mod, "_bump_board", _noop_bump)
     # chess.py binds save_chess_game at import time — patch the module-local
-    # name, not src.persistence (see CLAUDE.md on module-local imports).
+    # name, not src.persistence (see AGENTS.md on module-local imports).
     monkeypatch.setattr(_chess_mod, "save_chess_game", AsyncMock())
 
     cog = ChessCog(bot=SimpleNamespace(user=SimpleNamespace(id=bot_id)))

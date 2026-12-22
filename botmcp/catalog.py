@@ -4,7 +4,7 @@ This is the single allowlist. The DB grants (`scripts/mcp_db_user.sql`,
 generated from here by `python -m botmcp.grants`) and the query builder
 (botmcp/query.py) both read it, and `tests/test_catalog.py` fails when a
 table or column in the live schema has no entry — so a new migration can't
-expose anything until someone has classified it. See CLAUDE.md: Read-only
+expose anything until someone has classified it. See AGENTS.md: Read-only
 MCP sidecar for the tiers.
 
 Three kinds of entry:

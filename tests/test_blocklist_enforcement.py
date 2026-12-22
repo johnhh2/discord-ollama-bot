@@ -11,7 +11,7 @@ Two holes, one root cause: the `!ban` / `!globalban` check lived only in
    mirrored the check, leaving `!event` coin drops, bounty claims and wagered
    TTT/C4 clicks open.
 
-`src.permissions.is_silenced` is now the single gate (CLAUDE.md: Blocklist).
+`src.permissions.is_silenced` is now the single gate (AGENTS.md: Blocklist).
 """
 from unittest.mock import AsyncMock
 

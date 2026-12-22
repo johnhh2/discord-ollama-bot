@@ -230,7 +230,7 @@ class EffectsCog(commands.Cog):
             await ctx.send(embed=emb("❌ Invalid Target", "You can't put effects on the bot.", C_RED))
             return
         # A global effect (insurance of either type) outlives the guild the command ran in,
-        # so a guild-scoped admin grant must not reach it (see CLAUDE.md:
+        # so a guild-scoped admin grant must not reach it (see AGENTS.md:
         # "An override can never reach global state"). Env bot admins only.
         if spec.get("global") and not is_global_admin(ctx):
             await ctx.send(embed=emb(

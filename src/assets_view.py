@@ -6,7 +6,7 @@ tier dropdown, then that tier's properties for sale, plus Buy) and manage (a dro
 invoker's deeds, then Sell / Unlist / Upgrade / Rename / Repair for the one
 picked).
 Every action runs the typed `!assets` subcommand for the presser through
-`forwarding` (see CLAUDE.md: Buttons that run commands), so its confirm
+`forwarding` (see AGENTS.md: Buttons that run commands), so its confirm
 prompts, re-checks and race guards are the typed path's; the card is
 redrawn afterwards so prices and listings stay current.
 """

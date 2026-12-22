@@ -10,7 +10,7 @@ Tickets now come from exactly two places:
   1st-of-month 6pm CT draw (lottery_period_key).
 
 Gates live in state.lottery_ticket_grants (lottery_ticket_grants table),
-claimed synchronously per the CLAUDE.md concurrency rules.
+claimed synchronously per the AGENTS.md concurrency rules.
 """
 import asyncio
 import datetime
@@ -164,7 +164,7 @@ async def test_daily_ticket_insufficient_funds_rolls_back_gate(db, monkeypatch):
 @pytest.mark.asyncio
 async def test_concurrent_daily_ticket_buys_grant_one(db, monkeypatch):
     """Two racing invocations must produce one ticket and one charge — the
-    gate is claimed synchronously before the first await (CLAUDE.md rules).
+    gate is claimed synchronously before the first await (AGENTS.md rules).
     deduct_balance is wrapped with a real event-loop yield so the fake DB's
     synchronous saves can't mask the interleave."""
     _pin_clock(monkeypatch)

@@ -8,7 +8,7 @@ and the property-revenue hook in events.claim_daily).
 
 Race safety: buying claims the deed in state.property_owners synchronously
 BEFORE the charge await and rolls back on failure — two concurrent buyers
-of one unique deed is exactly the race CLAUDE.md warns about.
+of one unique deed is exactly the race AGENTS.md warns about.
 """
 import logging
 import time

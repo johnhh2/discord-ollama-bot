@@ -674,7 +674,7 @@ async def bank_property_revenue(uid: int, now: float = None) -> int:
 
     The stamp lands synchronously before the add_balance await, so a
     concurrent second claim computes today as already paid and banks 0 (see
-    CLAUDE.md on per-user command races). It lands even when nothing is due
+    AGENTS.md on per-user command races). It lands even when nothing is due
     — for a non-owner too — so a deed bought later today starts earning
     tomorrow instead of counting today as a skipped day. Callers own the
     daily-claim gate; this only guards the revenue itself.

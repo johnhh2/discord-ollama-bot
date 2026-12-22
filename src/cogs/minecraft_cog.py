@@ -709,7 +709,7 @@ class MinecraftCog(commands.Cog):
                 C_RED,
             ))
             return
-        # Charge before the console call (see CLAUDE.md: Concurrency) and
+        # Charge before the console call (see AGENTS.md: Concurrency) and
         # refund if the server doesn't hand the items over.
         player["blocks"] -= cost
         await persistence.save_mc_player(ctx.author.id)

@@ -21,7 +21,7 @@ Command replies (BDS prints them without the timestamped log prefix):
 
 Console commands ignore `allow-cheats=false` (they run as the server), so
 the shop works on a survival server with cheats off — and must never run
-anything that would flip that switch (see CLAUDE.md: Minecraft block shop).
+anything that would flip that switch (see AGENTS.md: Minecraft block shop).
 """
 from __future__ import annotations
 

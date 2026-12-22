@@ -1,7 +1,7 @@
 """Welcome gifts: coins offered with an Accept Gift button on a player's 🗓️
 dailies click, before the dailies run. A new player gets NEW on their first
 daily ever; a player whose last claim was RETURNING_GIFT_DAYS+ gameplay days
-ago gets RETURNING. See CLAUDE.md: Welcome gifts.
+ago gets RETURNING. See AGENTS.md: Welcome gifts.
 
 Each gift is owed per user, not per server (balances are global), and each
 kind has one bot-wide switch (`!settings new-player-gift`,

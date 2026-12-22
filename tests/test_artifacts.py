@@ -178,7 +178,7 @@ async def test_buy_invalid_index(db):
 async def test_concurrent_buys_charge_once(db, monkeypatch):
     """Two interleaved !artifacts buy invocations grant one artifact and one
     charge. The fake DB is synchronous, so force a real event-loop yield
-    inside the charge window to expose the race (see CLAUDE.md)."""
+    inside the charge window to expose the race (see AGENTS.md)."""
     cog = ShopCog(bot=None)
     uid = 7007
     _set_level(uid, 5)

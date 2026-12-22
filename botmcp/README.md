@@ -107,7 +107,7 @@ table it cannot, with the reason. `botmcp/catalog.py` is that list.
 
 ## Adding a table or a tool
 
-See CLAUDE.md: *Read-only MCP sidecar*. In short: classify every new table
+See AGENTS.md: *Read-only MCP sidecar*. In short: classify every new table
 and column in `catalog.py`, regenerate the committed SQL with
 `python -m botmcp.grants --template > scripts/mcp_db_user.sql`, re-run the
 grants on the database (step 4 above), and write tools in `tools.py` through `query.select` only.

@@ -9,7 +9,7 @@ player stops, runs dry, or lets a set expire.
 
 Only the original player can click. The double-click guard flips before any
 await so two fast clicks can't both replay, and every click consults
-`is_silenced` (see CLAUDE.md: an interaction never passes on_message, and a
+`is_silenced` (see AGENTS.md: an interaction never passes on_message, and a
 ban may have landed since the result was posted). The channel and level
 gates ran on the original command; a replay reuses that verdict — same
 user, same channel, within the timeout.

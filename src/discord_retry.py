@@ -23,7 +23,7 @@ Two deliberate limits:
 The schedule is short on purpose: the user is waiting in chat, and a command
 that sleeps for long holds whatever it holds (a ``_crime_active`` slot, a
 blackjack hand, a chess placeholder) — see the concurrency section of
-CLAUDE.md. Increasing delays because a 503 from an overloaded upstream is
+AGENTS.md. Increasing delays because a 503 from an overloaded upstream is
 more likely to clear if we back off than if we hammer it.
 """
 import asyncio
