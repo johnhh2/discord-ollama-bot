@@ -11,3 +11,9 @@ CVE-2026-112398
 CVE-2026-112403
 CVE-2026-112900
 CVE-2026-96639
+# pillow 12.3.0: ImageMath integer divide/modulo crash on INT32_MIN / -1
+# from a crafted TIFF; no fixed release yet. The bot never calls ImageMath
+# and opens only its bundled map, so it isn't reachable. Drop once a fixed
+# pillow runs on the bot's Python.
+CVE-2026-137940
+GHSA-rr9w-vmjp-9cg9
