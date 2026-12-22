@@ -625,6 +625,17 @@ async def test_bare_flip_tosses_a_coin_and_offers_a_bet():
     assert commands["flip"].cog.calls == [(1, ("500", 1, "tails"), {})]
 
 
+async def test_bare_flip_sets_the_default_side_through_the_typed_command():
+    from src.gambling.flip import FlipCog
+    bot, commands = _fake_bot("flip", "flip default")
+    cog = FlipCog(bot)
+    ctx = _ctx("flip")
+    await cog.cmd_flip.callback(cog, ctx)
+    await _submit(ctx.sent_views[-1], "Default side", FakeGuild(gid=GID), side=["tails"])
+    assert commands["flip default"].cog.calls == [(1, ("tails",), {})]
+    assert commands["flip"].cog.calls == []
+
+
 async def test_bare_flip_with_gambling_off_has_no_bet_and_no_betting_hint():
     from src.features import set_feature
     from src.gambling.flip import FlipCog

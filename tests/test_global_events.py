@@ -518,6 +518,35 @@ async def test_set_tomorrow_refuses_an_event_that_isnt_live(db):
     assert ge.queued() is None
 
 
+async def _submit_rig_form(monkeypatch, values):
+    from src.gambling.slots import SlotsCog
+    from tests.test_money_flows import _StubBot as _MoneyBot
+
+    async def _form(ctx, **kwargs):
+        return values
+    monkeypatch.setattr("src.gambling.slots.open_form", _form)
+    cog = SlotsCog(bot=_MoneyBot())
+    ctx = _rig_ctx()
+    await cog.cmd_rig.callback(cog, ctx)                      # bare `!rig`
+    return ctx
+
+
+async def test_bare_rig_offers_the_global_event_without_a_player(db, monkeypatch):
+    _answer_day(monkeypatch, "tomorrow")
+
+    async def _pick(ctx, **kwargs):
+        return ["crime_wave"]
+    monkeypatch.setattr("src.gambling.slots.pick_from_list", _pick)
+    await _submit_rig_form(monkeypatch, {"kind": ["event"], "user": [], "qty": ""})
+    assert ge.queued() == "crime_wave"
+
+
+async def test_a_player_rig_from_the_form_still_needs_a_player(db, monkeypatch):
+    ctx = await _submit_rig_form(monkeypatch, {"kind": ["slots"], "user": [], "qty": ""})
+    assert "needs a player" in ctx.sent_embeds[-1].description
+    assert not _state.rigged_slots
+
+
 async def test_the_rig_form_shows_tomorrows_rig(db, monkeypatch):
     from src.gambling.slots import SlotsCog
     from tests.test_money_flows import _StubBot as _MoneyBot

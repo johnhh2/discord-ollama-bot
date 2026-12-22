@@ -35,7 +35,10 @@ from src.forwarding import forward
 from src.settings_views import Field, open_form, pick_from_list
 
 # `!rig` subcommands as the form's game choices.
-RIG_KINDS = (("🎰 Slots", "slots"), ("🪙 Flip", "flip"), ("🎫 Scratch", "scratch"), ("🦹 Steal", "steal"))
+RIG_KINDS = (("🎰 Slots", "slots"), ("🪙 Flip", "flip"), ("🎫 Scratch", "scratch"), ("🦹 Steal", "steal"),
+             ("🌐 Global event", "event"))
+# Kinds that rig everyone: the form forwards them without a player or amount.
+RIG_EVERYONE = frozenset({"event"})
 
 # User ids already shown the sub-1,000 jackpot-bonus note. Deliberately
 # in-memory: the note repeats once per bot restart, not once ever.
@@ -416,8 +419,8 @@ class SlotsCog(commands.Cog):
             "🦹 **Steal**: how many steal attempts succeed. Default 1.",
             "",
             "Type `cancel` as the amount to clear that game's rig. `!unrig @user` clears all of them.",
-            "🌐 **Global event**: `!rig event <name|none|roll> <today|tomorrow>` sets the event for everyone "
-            "(no player); `roll tomorrow` undoes tomorrow's rig.",
+            "🌐 **Global event**: for everyone, so no player or amount. It asks today or tomorrow, then the "
+            "event. Typed: `!rig event <name|none|roll> <today|tomorrow>`.",
         ]
         if active:
             desc += ["", "**Active riggings:**", *active]
@@ -434,13 +437,22 @@ class SlotsCog(commands.Cog):
             fields=(
                 Field("kind", "Game", kind="choices", options=RIG_KINDS,
                       defaults=(kind,) if kind else ()),
-                Field("user", "Player", kind="users", defaults=(target.id,) if target is not None else ()),
+                Field("user", "Player (not for Global event)", kind="users", required=False,
+                      defaults=(target.id,) if target is not None else ()),
                 Field("qty", "Amount (optional)", required=False, max_length=6, default=qty,
                       placeholder="Empty = default, or cancel",
                       description="Slots: 75, 15, 7, 4 or 3. Flip, Steal: how many. Scratch: symbols, 1 to 4."),
             ),
         )
-        if not values or not values.get("kind") or not values.get("user"):
+        if not values or not values.get("kind"):
+            return
+        kind = values["kind"][0]
+        if kind in RIG_EVERYONE:
+            await forward(ctx, self.cmd_rig.get_command(kind), cog=self)
+            return
+        if not values.get("user"):
+            label = next(lbl for lbl, key in RIG_KINDS if key == kind)
+            await ctx.send(embed=emb("❌ Rig", f"{label} needs a player. Run `!rig` again and pick one.", C_RED))
             return
         uid = int(values["user"][0])
         user = (await fetch_member(ctx.guild, uid) if ctx.guild else None) or self.bot.get_user(uid)

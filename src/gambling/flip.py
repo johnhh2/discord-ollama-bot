@@ -223,18 +223,30 @@ class FlipCog(commands.Cog):
         desc = f"**{ctx.author.display_name}** flipped a coin: **{side}**"
         gid = ctx.guild.id if ctx.guild else None
         betting = disabled_feature_for("flip", gid) is None
-        actions = []
         if betting:
             desc += "\n\n-# `!flip <coins>` wagers on a flip instantly, at even money."
-            actions.append(Action(
-                label="Bet coins", emoji="🪙", command="flip", style=discord.ButtonStyle.primary, title="Bet on a flip",
-                fields=(Field("amount", "Coins to bet", placeholder="500, 2.5k, half, all", max_length=12),
-                        Field("side", "Call it", kind="choices", options=(("Heads", "heads"), ("Tails", "tails")),
-                              defaults=(default_side(ctx.author.id),))),
-                build=lambda v, guild: Call(args=(v["amount"], 1, v["side"][0]),
-                                            content=f"!flip {v['amount']} 1 {v['side'][0]}"),
-            ))
+        actions = flip_menu(ctx.author.id) if betting else []
         await send_with_menu(self.bot, ctx, actions, embed=emb("🪙 Coin Flip", desc, C_GREEN))
+
+
+def flip_menu(uid: int) -> list[Action]:
+    """Bare `!flip`'s buttons where betting is open."""
+    sides = (("Heads", "heads"), ("Tails", "tails"))
+    return [
+        Action(
+            label="Bet coins", emoji="🪙", command="flip", style=discord.ButtonStyle.primary, title="Bet on a flip",
+            fields=(Field("amount", "Coins to bet", placeholder="500, 2.5k, half, all", max_length=12),
+                    Field("side", "Call it", kind="choices", options=sides, defaults=(default_side(uid),))),
+            build=lambda v, guild: Call(args=(v["amount"], 1, v["side"][0]),
+                                        content=f"!flip {v['amount']} 1 {v['side'][0]}"),
+        ),
+        Action(
+            label="Default side", emoji="🎯", command="flip default", title="Your default side",
+            fields=(Field("side", "Call this when you don't name a side", kind="choices", options=sides,
+                          defaults=(default_side(uid),)),),
+            build=lambda v, guild: Call(args=(v["side"][0],), content=f"!flip default {v['side'][0]}"),
+        ),
+    ]
 
 
 async def setup(bot):

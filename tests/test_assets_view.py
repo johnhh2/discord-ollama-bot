@@ -66,8 +66,22 @@ async def test_own_portfolio_has_browse_and_manage_but_not_the_subcommand_list(d
     ctx = _ctx(1)
     await AssetsCog.cmd_assets.callback(AssetsCog(bot=None), ctx)
     view = ctx.sent_views[-1]
-    assert _labels(view) == ["Browse offerings", "Manage properties"]
+    assert _labels(view) == ["Browse offerings", "Manage properties", "Auto-repair: off"]
     assert "Subcommands" not in ctx.sent_embeds[-1].description
+
+
+async def test_portfolio_auto_repair_button_asks_like_the_bare_command(db, forwarded):
+    assert "Auto-repair: off" not in _labels(AssetsView(AssetsCog(bot=None), FakeMember(uid=1)))  # no deeds
+
+    await _give_property(1, "lemonade_stand")
+    view = AssetsView(AssetsCog(bot=None), FakeMember(uid=1))
+    view.message = FakeMessage()
+    await _button(view, "Auto-repair: off").callback(_interaction(1))
+    assert forwarded[-1] == ("autorepair", (), {})
+
+    _state.economy["users"]["1"]["auto_repair"] = True
+    view.build()
+    assert "Auto-repair: on" in _labels(view)
 
 
 async def test_portfolio_offers_repair_only_while_a_deed_is_damaged(db, forwarded):
@@ -78,7 +92,7 @@ async def test_portfolio_offers_repair_only_while_a_deed_is_damaged(db, forwarde
     _state.property_owners["lemonade_stand"].update(damaged_at=time.time(), repair_cost=500)
     view = AssetsView(AssetsCog(bot=None), FakeMember(uid=1))
     view.message = FakeMessage()
-    assert _labels(view) == ["Browse offerings", "Manage properties", "Repair"]
+    assert _labels(view) == ["Browse offerings", "Manage properties", "Repair", "Auto-repair: off"]
     await _button(view, "Repair").callback(_interaction(1))
     assert forwarded[-1] == ("repair", (), {})
 

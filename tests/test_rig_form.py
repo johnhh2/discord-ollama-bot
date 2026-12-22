@@ -35,7 +35,7 @@ async def test_bare_rig_asks_for_game_player_and_quantity_then_rigs(db, monkeypa
     cog = SlotsCog(bot=_StubBot())
     await cog.cmd_rig.callback(cog, _ctx())
     fields = seen["fields"]
-    assert [v for _, v in fields["kind"].options] == ["slots", "flip", "scratch", "steal"]
+    assert [v for _, v in fields["kind"].options] == ["slots", "flip", "scratch", "steal", "event"]
     assert fields["user"].kind == "users" and not fields["qty"].required
     assert _state.rigged_flips[PLAYER] == 5
 

@@ -19,6 +19,7 @@ from src.forwarding import button_context, forward, refusal_for
 from src.helpers import emb, C_PURPLE
 from src.permissions import is_silenced
 from src.properties import PROPERTIES_BY_ID, can_buy_upgrade, upgrade_types_for
+from src.property_repair import auto_repair_on
 from src.property_theft import damaged_deeds, is_damaged
 from src.settings_views import Field, FormModal, MAX_OPTIONS
 
@@ -58,6 +59,9 @@ class AssetsView(ui.View):
             if damaged_deeds(self.owner.id):
                 # Bare `!assets repair`: one deed repairs, several get its Repair-all dropdown.
                 self.add_item(_ActionButton("Repair", "🔧", discord.ButtonStyle.danger, self._repair_any, row=0))
+            if owned_rows(self.owner.id):
+                label = f"Auto-repair: {'on' if auto_repair_on(self.owner.id) else 'off'}"
+                self.add_item(_ActionButton(label, "🧰", discord.ButtonStyle.secondary, self._autorepair, row=0))
             return
         if self.mode == "browse":
             # Tier first: the whole market outgrows one 25-option dropdown.
@@ -170,6 +174,9 @@ class AssetsView(ui.View):
 
     async def _repair_any(self, interaction):
         await self.run(interaction, "repair", content="!assets repair")
+
+    async def _autorepair(self, interaction):
+        await self.run(interaction, "autorepair", content="!assets autorepair")
 
     async def _sell(self, interaction):
         pid = self.choice
