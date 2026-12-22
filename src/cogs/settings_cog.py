@@ -660,18 +660,19 @@ class SettingsCog(commands.Cog):
         if not chosen:
             old_ch_id = cfg.get("dailies_channel")
             old_msg_id = cfg.get("dailies_message_id")
+            old_event_id = cfg.get("global_event_message_id")
             cfg["dailies_channel"] = None
-            cfg.pop("dailies_message_id", None)
-            cfg.pop("dailies_reset_day", None)
-            cfg.pop("dailies_keep_ids", None)
-            cfg.pop("dailies_emojis", None)
+            for key in ("dailies_message_id", "dailies_reset_day", "dailies_keep_ids", "dailies_emojis",
+                        "global_event_posted_day", "global_event_posted_key", "global_event_message_id"):
+                cfg.pop(key, None)
             await save_guild_settings()
-            # Best-effort: remove the claim embed we left behind.
-            if old_ch_id and old_msg_id:
+            # Best-effort: remove the claim embed and event post we left behind.
+            for mid in (old_msg_id, old_event_id):
+                if not (old_ch_id and mid):
+                    continue
                 try:
                     channel = self.bot.get_channel(old_ch_id) or await self.bot.fetch_channel(old_ch_id)
-                    msg = await channel.fetch_message(old_msg_id)
-                    await msg.delete()
+                    await (await channel.fetch_message(mid)).delete()
                 except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                     pass
             await ctx.send(embed=emb("🪙 Dailies Channel", "Dailies channel disabled.", C_GREEN))

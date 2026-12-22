@@ -152,7 +152,8 @@ async def refresh_dailies_channel(bot, guild_id: int):
     else:
         keep_ids = set()
         cfg.pop("dailies_keep_ids", None)
-        cfg.pop("global_event_posted_day", None)  # the purge takes the event post too
+        for key in ("global_event_posted_day", "global_event_message_id"):
+            cfg.pop(key, None)  # the purge takes the event post too
     try:
         await channel.purge(limit=None, check=lambda m: m.id not in keep_ids, bulk=True)
     except (discord.Forbidden, discord.HTTPException):
@@ -187,15 +188,34 @@ def _global_event_embed(event: global_events.GlobalEvent) -> discord.Embed:
     return emb(f"{event.emoji} {event.name}", f"{event.body}\nEnds <t:{next_daily_reset_ts()}:R>.", C_GOLD)
 
 
-async def _post_global_event(channel, cfg: dict, guild_id: int, today: str) -> None:
-    """Post today's global event under the claim embed, once a day, kept
-    until the next reset purges it. Skipped where its feature is off. Not
-    stamped until the day is rolled, so the next tick tries again; a failed
-    send is stamped anyway rather than retried every minute."""
-    if cfg.get("global_event_posted_day") == today or not global_events.rolled_for():
-        return
+def _event_key() -> str:
     event = global_events.current()
+    return event.key if event is not None else global_events.NONE
+
+
+def _event_posted(cfg: dict, today: str) -> bool:
+    """Whether the guild shows today's event as it stands; `!rig event` can
+    change it after the post."""
+    return cfg.get("global_event_posted_day") == today and cfg.get("global_event_posted_key") == _event_key()
+
+
+async def _post_global_event(channel, cfg: dict, guild_id: int, today: str) -> None:
+    """Post today's global event under the claim embed, kept until the next
+    reset purges it, replacing a post of a different event from earlier
+    today. Skipped where its feature is off. Not stamped until the day is
+    rolled, so the next tick tries again; a failed send is stamped anyway
+    rather than retried every minute."""
+    if _event_posted(cfg, today) or not global_events.rolled_for():
+        return
+    old = cfg.pop("global_event_message_id", None)
+    replacing = old is not None and cfg.get("global_event_posted_day") == today
+    event = global_events.current()
+    # Stamped before any await, so an overlapping refresh can't post it too.
     cfg["global_event_posted_day"] = today
+    cfg["global_event_posted_key"] = _event_key()
+    if replacing:
+        cfg["dailies_keep_ids"] = [mid for mid in cfg.get("dailies_keep_ids", []) if mid != old]
+        await delete_event_post(channel, old, guild_id)
     if event is None or not feature_enabled(guild_id, event.feature):
         return
     try:
@@ -204,6 +224,16 @@ async def _post_global_event(channel, cfg: dict, guild_id: int, today: str) -> N
         logging.warning("[dailies] guild=%s couldn't post the global event", guild_id)
         return
     keep_until_reset(cfg, msg.id)
+    cfg["global_event_message_id"] = msg.id
+
+
+async def delete_event_post(channel, message_id: int, guild_id: int) -> None:
+    try:
+        await (await channel.fetch_message(message_id)).delete()
+    except discord.NotFound:
+        pass
+    except discord.HTTPException:
+        logging.warning("[dailies] guild=%s couldn't delete the old global event post", guild_id)
 
 
 async def post_global_event(bot, guild_id: int) -> None:
@@ -269,8 +299,7 @@ class DailiesCog(commands.Cog):
             today = _ct_today()
             channels = [(int(g), cfg) for g, cfg in state.guild_settings.items() if cfg.get("dailies_channel")]
             stale = [gid for gid, cfg in channels if cfg.get("dailies_reset_day") != today]
-            unposted = [gid for gid, cfg in channels
-                        if gid not in stale and cfg.get("global_event_posted_day") != today]
+            unposted = [gid for gid, cfg in channels if gid not in stale and not _event_posted(cfg, today)]
             if not stale and not unposted:
                 return
             async with self._refresh_lock:

@@ -109,6 +109,26 @@ async def ensure_rolled(now: float | None = None, rng=random) -> GlobalEvent | N
     return current(now)
 
 
+async def set_today(key: str | None) -> GlobalEvent | None:
+    """Replace today's event (`!rig event`), None for a quiet day. Only live
+    events: one that isn't live has no effect to run."""
+    global _unsaved
+    if key is not None and not EVENTS[key].live:
+        raise ValueError(f"{key} isn't live")
+    state.bot_settings[DAY_KEY] = _day(None)
+    state.bot_settings[EVENT_KEY] = key or NONE
+    _unsaved = True
+    return await ensure_rolled()
+
+
+def find(text: str) -> GlobalEvent | None:
+    """An event by key or name, ignoring case, spaces and underscores."""
+    def norm(s: str) -> str:
+        return s.lower().replace(" ", "").replace("_", "")
+    want = norm(text)
+    return next((e for e in EVENTS.values() if want in (norm(e.key), norm(e.name))), None)
+
+
 # ── Effects ──────────────────────────────────────────────────────────────────
 
 def rent_mult(now: float | None = None) -> int:

@@ -342,3 +342,145 @@ async def test_the_tick_posts_a_missing_event_without_purging(db, monkeypatch):
     assert result.id in channel.messages
     assert channel.sent[-1].embed.title == ge.label("crime_wave")
     assert channel.sent[-1].id in _state.guild_settings[str(GID)]["dailies_keep_ids"]
+
+
+# ── !rig event ────────────────────────────────────────────────────────────────
+
+def _rig_ctx():
+    return FakeCtx(author=FakeMember(uid=7_401), guild=FakeGuild(gid=GID))
+
+
+async def _rig(name=None):
+    from src.gambling.slots import SlotsCog
+    from tests.test_money_flows import _StubBot as _MoneyBot
+    cog = SlotsCog(bot=_MoneyBot())
+    ctx = _rig_ctx()
+    await cog.cmd_rig_event.callback(cog, ctx, name=name)
+    return ctx
+
+
+async def test_rig_event_is_global_admin_and_hidden():
+    import json
+    from src.permissions import get_command_perm
+    with open("src/command_perms.json", encoding="utf-8") as f:
+        _state.command_perms.update(json.load(f))
+    assert get_command_perm("rig event") == {"tier": "global_admin", "hidden": True}
+
+
+@pytest.mark.parametrize("typed", ["crime wave", "Crime_Wave", "crimewave"])
+async def test_rig_event_sets_todays_event_by_name_or_key(db, typed):
+    ctx = await _rig(name=typed)
+    assert ge.active("crime_wave")
+    assert "Rigged" in ctx.sent_embeds[-1].title
+
+
+async def test_rig_event_none_makes_a_quiet_day(db):
+    _set_event("surge")
+    await _rig(name="none")
+    assert ge.rolled_for() and ge.current() is None
+
+
+async def test_rig_event_refuses_unknown_and_not_live_events(db):
+    _set_event("surge")
+    ctx = await _rig(name="meteor shower")
+    assert "Unknown" in ctx.sent_embeds[-1].title
+    ctx = await _rig(name="visitor day")
+    assert "Not Available" in ctx.sent_embeds[-1].title
+    assert ge.active("surge")                               # neither changed anything
+
+
+async def test_bare_rig_event_picks_from_the_live_events(db, monkeypatch):
+    seen = {}
+
+    async def _pick(ctx, *, options, **kwargs):
+        seen["options"] = [v for _, v in options]
+        return ["artifact_sale"]
+    monkeypatch.setattr("src.gambling.slots.pick_from_list", _pick)
+    await _rig()
+    assert seen["options"] == [e.key for e in ge.EVENTS.values() if e.live] + ["none"]
+    assert ge.active("artifact_sale")
+
+
+async def test_a_rigged_event_replaces_the_announcement(db, monkeypatch):
+    _pin_today(monkeypatch)
+    _set_event("surge")
+    _state.guild_settings[str(GID)] = {"dailies_channel": 500}
+    channel = FakeDailiesChannel(500)
+    bot = _StubBot(channel=channel)
+    await refresh_dailies_channel(bot, GID)
+    surge_post = channel.sent[-1]
+
+    await _rig(name="crime wave")
+    cog = _make_cog(bot)
+    await cog._reset_task.coro(cog)
+    await cog._reset_task.coro(cog)                         # settled: no second post
+
+    cfg = _state.guild_settings[str(GID)]
+    assert surge_post.delete.await_count == 1
+    assert [m.embed.title for m in channel.sent] == [DAILIES_TITLE, ge.label("surge"), ge.label("crime_wave")]
+    assert cfg["dailies_keep_ids"] == [channel.sent[-1].id]
+
+
+async def test_set_today_refuses_an_event_that_isnt_live(db):
+    _set_event("surge")
+    with pytest.raises(ValueError):
+        await ge.set_today("visitors")
+    assert ge.active("surge")
+
+
+def test_rig_event_is_gated_by_the_economy_not_gambling():
+    from src.features import command_features
+    assert command_features("rig event") == ("economy",)
+    assert command_features("rig slots") == ("gambling",)
+
+
+async def _posted_surge(monkeypatch, features=None):
+    _pin_today(monkeypatch)
+    _set_event("surge")
+    _state.guild_settings[str(GID)] = {"dailies_channel": 500, "features": features or {}}
+    channel = FakeDailiesChannel(500)
+    bot = _StubBot(channel=channel)
+    await refresh_dailies_channel(bot, GID)
+    return channel, bot
+
+
+async def test_a_rig_to_an_event_switched_off_here_only_removes_the_post(db, monkeypatch):
+    channel, bot = await _posted_surge(monkeypatch, features={"artifacts": False})
+    surge_post = channel.sent[-1]
+    await ge.set_today("artifact_sale")
+    cog = _make_cog(bot)
+    await cog._reset_task.coro(cog)
+
+    cfg = _state.guild_settings[str(GID)]
+    assert surge_post.delete.await_count == 1
+    assert channel.sent[-1] is surge_post                    # nothing new posted
+    assert cfg["global_event_posted_key"] == "artifact_sale"
+    assert surge_post.id not in cfg.get("dailies_keep_ids", [])
+
+
+async def test_overlapping_posts_replace_once(db, monkeypatch):
+    from src.cogs.dailies_cog import post_global_event
+    channel, bot = await _posted_surge(monkeypatch)
+    real_fetch = channel.fetch_message
+
+    async def _yielding_fetch(mid):
+        await asyncio.sleep(0)
+        return await real_fetch(mid)
+    channel.fetch_message = _yielding_fetch
+    await ge.set_today("crime_wave")
+    await asyncio.gather(post_global_event(bot, GID), post_global_event(bot, GID))
+    assert [m.embed.title for m in channel.sent].count(ge.label("crime_wave")) == 1
+
+
+async def test_disabling_the_dailies_channel_removes_the_event_post(db, monkeypatch):
+    from src.cogs.settings_cog import SettingsCog
+    channel, bot = await _posted_surge(monkeypatch)
+    surge_post = channel.sent[-1]
+    cog = SettingsCog(bot=bot)
+    ctx = FakeCtx(author=FakeMember(uid=1, administrator=True), guild=FakeGuild(gid=GID))
+    ctx.bot = bot
+    ctx.command.qualified_name = "settings dailies-channel"
+    ctx.message.channel_mentions = []
+    await cog.settings_dailies_channel.callback(cog, ctx, "clear")
+    surge_post.delete.assert_awaited_once()
+    assert "global_event_message_id" not in _state.guild_settings[str(GID)]
