@@ -290,6 +290,19 @@ Ragebait, mock, curse and tax make the bot post on each of the target's messages
 
 Coverage: [tests/test_targeted_daily_limit.py](tests/test_targeted_daily_limit.py).
 
+## Global events: one bot-wide event some days
+
+[src/global_events.py](src/global_events.py) rolls at most one event per gameplay day (one day in `EVENT_DAY_ODDS`), stored in `state.bot_settings` (`DAY_KEY`, `EVENT_KEY`). The catalog is `EVENTS`.
+
+- **Bot-wide on purpose,** like the interest curves: balances, deeds and artifacts have no guild. Effects apply to everyone, claim or not; only events about the claim itself (the Economy Surge) need a claim that day.
+- **Every effect reads through a helper there** (`rent_mult`, `crime_chance`, `sale_price`), called at one enforcement point each: `claimable_property_revenue`, `steal_success_chance` and `_bankheist_chance`, `artifact_price` and `property_upgrade_cost`. A new event adds a helper and one call site, not checks scattered through commands. Display lines may read `active` / `label` to explain a number, never to change one.
+- **Sales cut the charge only.** Sell-backs stay half the catalog cost and an upgrade folds its full cost into `property_value`, so a sale can't be resold at a profit. Stacked upgrade discounts never go below `PROPERTY_BANK_BUYBACK_PCT` of the cost (`property_upgrade_cost`). A purchase re-checks its price after the confirm prompt and refuses if it moved (a 5am rollover).
+- **`ensure_rolled` claims the day before its save's await.** `DailiesCog` calls it on boot and every minute, dailies channel or not, and both daily claim paths call it before their claim, so a claim just after 5am gets that day's event. A failed save is logged and retried by the next call, never raised into a claim.
+- **The announcement** follows the claim embed in each dailies channel, once a day (`global_event_posted_day`), kept until the reset, and skipped where the event's `feature` is off. It isn't stamped until the day is rolled; a failed send is stamped, not retried. A missing post goes out through `post_global_event`, which never purges, since a purge cuts results short of their TTL. A refresh that purges the claim embed clears the stamp, so the event is reposted.
+- **`live=False` keeps an event out of the roll** until its effect exists. Visitor Day waits on the daily visitors ([src/stranger.py](src/stranger.py)).
+
+Coverage: [tests/test_global_events.py](tests/test_global_events.py).
+
 ## Interest curves: one bot-wide falling rate
 
 `!settings interest <mode> [day|percent%]` (`global_admin`) swaps the flat savings and property rates for a falling curve, stored in `state.bot_settings` (`rate_curve_mode`, `rate_curve_started_at`). The modes are `RATE_CURVES` in [src/rate_curves.py](src/rate_curves.py). With no mode the flat code path runs.

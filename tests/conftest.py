@@ -66,6 +66,12 @@ def reset_bot_state(monkeypatch):
     _reset_dict(_state.guild_settings, {})
     _reset_dict(_state.insurance, {})
     _state.quote_log[:] = []
+    # Today is a quiet day: the claim paths and the dailies tick roll a real
+    # global event, which would change odds, rent and prices 1 run in 5.
+    import src.global_events as _global_events
+    _state.bot_settings[_global_events.DAY_KEY] = _global_events._day(None)
+    _state.bot_settings[_global_events.EVENT_KEY] = _global_events.NONE
+    monkeypatch.setattr(_global_events, "_unsaved", False)
 
     # Reset per-test state that newer tests mutate. Existing tests don't touch
     # these (or set them to fresh values themselves), so this is additive-safe.

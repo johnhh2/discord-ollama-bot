@@ -20,6 +20,8 @@ Cleanliness rules:
 - At the 5am CT daily reset the claim embed is reposted, which clears all
   claim reactions so players can click again. The repost doubles as a purge
   and drops the kept big wins along with everything else.
+- On a day with a global event (src/global_events.py) a short embed follows
+  the claim embed and is kept until the reset.
 """
 import asyncio
 import logging
@@ -33,7 +35,7 @@ from src.persistence import save_guild_settings
 from src.guild_config import get_guild_cfg
 from src.features import feature_enabled
 from src.gambling.scratchoff import play_scratchoffs
-from src.dailies import DAILIES_KEEP_MIN, DAILIES_MESSAGE_TTL
+from src.dailies import DAILIES_KEEP_MIN, DAILIES_MESSAGE_TTL, keep_until_reset
 from src.dailies_settings import open_daily_settings
 from src.economy import _ensure_user
 from src.events import _auto_daily, claim_daily
@@ -41,7 +43,7 @@ from src.permissions import is_silenced
 from src.streaks import bump_streak
 from src.reactions import seed_reactions
 from src.welcome_gifts import AcceptGiftButton, gift_embed, gift_view, note_gifts, owed_gift
-from src import state
+from src import global_events, state
 
 
 DAILIES_CLAIM_EMOJI = "🗓️"     # :calendar_spiral: — claim dailies
@@ -150,6 +152,7 @@ async def refresh_dailies_channel(bot, guild_id: int):
     else:
         keep_ids = set()
         cfg.pop("dailies_keep_ids", None)
+        cfg.pop("global_event_posted_day", None)  # the purge takes the event post too
     try:
         await channel.purge(limit=None, check=lambda m: m.id not in keep_ids, bulk=True)
     except (discord.Forbidden, discord.HTTPException):
@@ -176,6 +179,46 @@ async def refresh_dailies_channel(bot, guild_id: int):
 
     cfg["dailies_emojis"] = list(_dailies_emojis(guild_id))
     cfg["dailies_reset_day"] = today
+    await _post_global_event(channel, cfg, guild_id, today)
+    await save_guild_settings()
+
+
+def _global_event_embed(event: global_events.GlobalEvent) -> discord.Embed:
+    return emb(f"{event.emoji} {event.name}", f"{event.body}\nEnds <t:{next_daily_reset_ts()}:R>.", C_GOLD)
+
+
+async def _post_global_event(channel, cfg: dict, guild_id: int, today: str) -> None:
+    """Post today's global event under the claim embed, once a day, kept
+    until the next reset purges it. Skipped where its feature is off. Not
+    stamped until the day is rolled, so the next tick tries again; a failed
+    send is stamped anyway rather than retried every minute."""
+    if cfg.get("global_event_posted_day") == today or not global_events.rolled_for():
+        return
+    event = global_events.current()
+    cfg["global_event_posted_day"] = today
+    if event is None or not feature_enabled(guild_id, event.feature):
+        return
+    try:
+        msg = await channel.send(embed=_global_event_embed(event), silent=True)
+    except discord.HTTPException:
+        logging.warning("[dailies] guild=%s couldn't post the global event", guild_id)
+        return
+    keep_until_reset(cfg, msg.id)
+
+
+async def post_global_event(bot, guild_id: int) -> None:
+    """Post a missing event without a refresh's purge, which would cut short
+    results still inside their 5-minute TTL."""
+    cfg = get_guild_cfg(guild_id)
+    ch_id = cfg.get("dailies_channel")
+    if not ch_id or not feature_enabled(guild_id, "economy"):
+        return
+    try:
+        channel = bot.get_channel(ch_id) or await bot.fetch_channel(ch_id)
+    except discord.HTTPException:
+        logging.warning("[dailies] guild=%s channel %s unavailable", guild_id, ch_id)
+        return
+    await _post_global_event(channel, cfg, guild_id, _ct_today())
     await save_guild_settings()
 
 
@@ -212,6 +255,7 @@ class DailiesCog(commands.Cog):
         # gateway reconnects; the refresh is idempotent so that's fine.
         import src.persistence as _pkg
         await _pkg.init_done.wait()
+        await global_events.ensure_rolled()
         await self._refresh_all()
 
     @tasks.loop(minutes=1)
@@ -220,13 +264,14 @@ class DailiesCog(commands.Cog):
         clearing claim reactions so everyone can click again. Guarded — a
         failed tick must not stop the loop for good."""
         try:
+            # Rolled bot-wide, dailies channel or not: the effects apply everywhere.
+            await global_events.ensure_rolled()
             today = _ct_today()
-            stale = [
-                int(gid_str)
-                for gid_str, cfg in state.guild_settings.items()
-                if cfg.get("dailies_channel") and cfg.get("dailies_reset_day") != today
-            ]
-            if not stale:
+            channels = [(int(g), cfg) for g, cfg in state.guild_settings.items() if cfg.get("dailies_channel")]
+            stale = [gid for gid, cfg in channels if cfg.get("dailies_reset_day") != today]
+            unposted = [gid for gid, cfg in channels
+                        if gid not in stale and cfg.get("global_event_posted_day") != today]
+            if not stale and not unposted:
                 return
             async with self._refresh_lock:
                 for gid in stale:
@@ -234,6 +279,11 @@ class DailiesCog(commands.Cog):
                         await refresh_dailies_channel(self.bot, gid)
                     except Exception:
                         logging.exception("[dailies] reset failed for guild %s", gid)
+                for gid in unposted:
+                    try:
+                        await post_global_event(self.bot, gid)
+                    except Exception:
+                        logging.exception("[dailies] event post failed for guild %s", gid)
         except Exception:
             logging.exception("[dailies] reset tick failed")
 

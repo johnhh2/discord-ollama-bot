@@ -46,8 +46,13 @@ async def keep_message_in_dailies_channel(guild, channel, message) -> None:
     cfg = state.guild_settings.get(str(guild.id))
     if not cfg or channel.id != cfg.get("dailies_channel"):
         return
-    cfg.setdefault("dailies_keep_ids", []).append(message.id)
+    keep_until_reset(cfg, message.id)
     await save_guild_settings()
+
+
+def keep_until_reset(cfg: dict, message_id: int) -> None:
+    """Add to the keep list; the caller saves the guild settings."""
+    cfg.setdefault("dailies_keep_ids", []).append(message_id)
 
 
 def release_dailies_message(bot, guild_id: "int | None", channel_id: int, message_id: int) -> None:

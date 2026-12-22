@@ -54,6 +54,7 @@ from src.crime_view import CrimeView
 from src.wallet_view import WalletView
 from src.reactions import seed_reactions
 from src.welcome_gifts import note_gifts
+from src import global_events
 from src import idlerpg
 from src import state
 
@@ -342,6 +343,10 @@ def _bail_base(jdata: dict) -> int:
     return 10_000 + int(jdata.get("bail_amount", 0) or 0) // 2
 
 
+def _crime_wave_tag() -> str:
+    return f" ({global_events.label('crime_wave')})" if global_events.active("crime_wave") else ""
+
+
 def wallet_steal_odds(thief_id: int, victim_bal: int, tier: int) -> dict:
     """What a wallet steal at `tier` risks and pays, as the panel previews
     it and `_run_steal` rolls it."""
@@ -492,6 +497,7 @@ class EconomyCog(commands.Cog):
     async def cmd_daily(self, ctx: commands.Context):
         uid = ctx.author.id
         await _ensure_user(uid)
+        await global_events.ensure_rolled()  # a claim just after 5am gets the new day's event
         today = _ct_today()
         user_data = state.economy["users"][str(uid)]
         if user_data.get("daily_date") == today:
@@ -526,7 +532,7 @@ class EconomyCog(commands.Cog):
         await add_balance(uid, DAILY_REWARD, guild_id=gid, holder_name=ctx.author.display_name)
         await save_economy(uid=uid)
         theft_str = await claim_report(uid)
-        prop_str = f" + **{prop_rev:,} 🪙** property revenue" if prop_rev else ""
+        prop_str = f" + **{prop_rev:,} 🪙** property revenue{global_events.rent_note()}" if prop_rev else ""
         ins_str = f"\n🛡️ Insurance paid since your last claim: **{ins_paid:,} 🪙**" if ins_paid else ""
         lapse_str = (
             f"\n⚠️ {ins_lapsed} insurance renewal{'s' if ins_lapsed != 1 else ''} couldn't be paid — "
@@ -1219,7 +1225,8 @@ class EconomyCog(commands.Cog):
     def _bankheist_chance(cls, host, joiners: list, guild_id: int) -> float:
         """Compute success chance from party size + per-player display level.
         Host: 0–10% bonus linear over levels 1→100 (level 1 = 0%, level 100 = 10%).
-        Each joiner: 0–3% bonus on the same scale (Silas is Lv 1: +0%)."""
+        Each joiner: 0–3% bonus on the same scale (Silas is Lv 1: +0%).
+        A Crime Wave raises the total, still capped at 0.95."""
         party_size = 1 + len(joiners)
         base = {1: 0.01, 2: 0.10, 3: 0.15, 4: 0.25}[party_size]
         host_lvl = cls._crew_level(host, guild_id)
@@ -1227,7 +1234,7 @@ class EconomyCog(commands.Cog):
         for j in joiners:
             jl = cls._crew_level(j, guild_id)
             bonus += min(0.03, max(0.0, (jl - 1) / 99.0) * 0.03)
-        return min(0.95, base + bonus)
+        return global_events.crime_chance(min(0.95, base + bonus), cap=0.95)
 
     def _bankheist_header(self, host, target, joiners: list, guild_id: int, savings_value: float, *, include_open_slots: bool = True) -> str:
         """Render the crew roster + chance + pot block. Used by both the
@@ -1268,7 +1275,7 @@ class EconomyCog(commands.Cog):
         return (
             f"Host: {host.mention}\n"
             f"Crew:\n" + "\n".join(crew_lines) + "\n\n"
-            f"**Success chance:** {round(chance * 100, 1)}%\n"
+            f"**Success chance:** {round(chance * 100, 1)}%{_crime_wave_tag()}\n"
             f"**Pot if successful:** ~{pot:,} 🪙 from {target.display_name}'s savings"
         )
 

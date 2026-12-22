@@ -333,11 +333,13 @@ async def claim_daily(author, *, reserve_claim: bool = False) -> "DailyClaim | N
     stake its bet buttons offer. They pass `reserve_claim` so auto-repair
     leaves the claimed coins for that stake.
     """
+    from src.global_events import ensure_rolled, rent_note
     from src.property_repair import claim_report
     from src.properties import bank_property_revenue
     from src.welcome_gifts import note_gifts
     uid = author.id
     await _ensure_user(uid)
+    await ensure_rolled()  # a claim just after 5am gets the new day's event
     today = _ct_today()
     user_data = state.economy["users"][str(uid)]
     stored = user_data.get("daily_date")
@@ -376,7 +378,7 @@ async def claim_daily(author, *, reserve_claim: bool = False) -> "DailyClaim | N
     await save_economy(uid=uid)
     theft_str = await claim_report(uid, keep=DAILY_REWARD + prop_rev if reserve_claim else 0)
     greeting = f"Welcome, **{author.display_name}**! 🎉 Here are your first" if is_new else "Daily coins ready!"
-    prop_str = f" + **{prop_rev:,} 🪙** property revenue" if prop_rev else ""
+    prop_str = f" + **{prop_rev:,} 🪙** property revenue{rent_note()}" if prop_rev else ""
     ins_str = f"\n🛡️ Insurance paid since your last claim: **{ins_paid:,} 🪙**" if ins_paid else ""
     lapse_str = (
         f"\n⚠️ {ins_lapsed} insurance renewal{'s' if ins_lapsed != 1 else ''} couldn't be paid — "

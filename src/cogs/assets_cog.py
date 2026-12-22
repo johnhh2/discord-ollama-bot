@@ -32,10 +32,11 @@ from src.properties import (
     pending_property_revenue, property_value, property_daily_revenue,
     bank_buyback_offer,
 )
-from src.artifacts import property_upgrade_cost
+from src.artifacts import has_upgrade_discount, property_upgrade_cost
+from src import global_events
 from src.features import feature_enabled
 from src.rate_curves import property_pct_text
-from src.confirm_view import confirm_choice, confirm_prompt, confirm_purchase
+from src.confirm_view import confirm_choice, confirm_prompt, confirm_purchase, price_changed
 from src.persistence import save_economy, save_property_owner, delete_property_owner, try_set_record
 from src.property_repair import auto_repair, auto_repair_on
 from src.settings_views import pick_from_list
@@ -92,6 +93,14 @@ def gamble_warning(pid: str, row: dict) -> str:
         + f"No refunds. You can re-run it until a roll hits {_pct(GAMBLE_MAX_PCT)}. It adds nothing to the "
         "property's value and is lost when the property is sold, even to the bank."
     )
+
+
+def _upgrade_discount_source(uid: int) -> str:
+    """What cuts this buyer's upgrade prices: 'your artifact', today's sale, or both."""
+    who = ["your artifact"] if has_upgrade_discount(uid) else []
+    if global_events.active("upgrade_sale"):
+        who.append(f"today's {global_events.label('upgrade_sale')}")
+    return " and ".join(who) or "a discount"
 
 
 def _fmt_prop(p: dict, row: dict = None) -> str:
@@ -623,7 +632,7 @@ class AssetsCog(commands.Cog):
 
     def _upgrade_line(self, uid: int, pid: str, row: dict, kind: str, *, gambling: bool = True) -> tuple[str, bool]:
         """One upgrade's status line for the listing, and whether the price
-        shown is artifact-discounted. Without `gambling` a rolled gamble shows
+        shown is discounted (artifact or sale). Without `gambling` a rolled gamble shows
         no re-roll offer."""
         full = self._upgrade_full_cost(pid, kind)
         if kind == "revenue":
@@ -759,12 +768,14 @@ class AssetsCog(commands.Cog):
                 parts.append(line)
                 discounted |= cut
             lines.append(f"{_fmt_prop(p, row)} — " + " · ".join(parts))
+        if discounted:
+            lines.append(f"\nPrices shown are cut by {_upgrade_discount_source(uid)}.")
         lines.append("")
         each = (f"a revenue upgrade, and from tier {SECURITY_MIN_TIER} a security upgrade"
                 if "security" in live_upgrade_types() else "one upgrade")
         lines.append(
             f"Each property has {each}; an upgrade's full cost adds to the property's value"
-            + (" (your artifact discount doesn't change that)" if discounted else "")
+            + (" (discounts don't change that)" if discounted else "")
             + ". `!assets upgrade <name>` to buy."
         )
         if gambling:
@@ -793,11 +804,11 @@ class AssetsCog(commands.Cog):
         if row.get(flag):
             await ctx.send(embed=emb("⭐ Already Upgraded", f"{_fmt_prop(prop, row)} already has {label}.", C_PURPLE))
             return
-        # Charge the artifact-discounted price; property_value still folds in
+        # Charge the discounted price; property_value still folds in
         # the full catalog cost, so the discount can't be sold back to the bank.
         up_cost = property_upgrade_cost(uid, full_cost)
         discount_note = (
-            f" — your artifact takes it from {full_cost:,} 🪙 to {up_cost:,} 🪙"
+            f" — {_upgrade_discount_source(uid)} cut it from {full_cost:,} 🪙 to {up_cost:,} 🪙"
             if up_cost != full_cost else ""
         )
         joiner = " folds" if kind == "security" else ", its full cost folds"
@@ -815,6 +826,9 @@ class AssetsCog(commands.Cog):
             return
         if row.get(flag):
             await ctx.send(embed=emb("⭐ Already Upgraded", f"{_fmt_prop(prop, row)} already has {label}.", C_PURPLE))
+            return
+        if property_upgrade_cost(uid, full_cost) != up_cost:
+            await ctx.send(embed=price_changed("That upgrade", property_upgrade_cost(uid, full_cost)))
             return
         # Gate-and-claim: set the flag synchronously before the charge so a
         # concurrent second !assets upgrade sees the claim and bails instead
@@ -853,8 +867,9 @@ class AssetsCog(commands.Cog):
         prior = row.get("gamble_pct")
         full_cost = gamble_cost(pid)
         cost = property_upgrade_cost(uid, full_cost)
-        discount_note = (f"\nYour artifact takes the price from {full_cost:,} 🪙 to {cost:,} 🪙."
-                         if cost != full_cost else "")
+        source = _upgrade_discount_source(uid)
+        discount_note = (f"\n{source[0].upper()}{source[1:]} cut the price from "
+                         f"{full_cost:,} 🪙 to {cost:,} 🪙." if cost != full_cost else "")
         if not await confirm_purchase(
             ctx, title=f"⚠️ 🎲 {GAMBLE_NAME}: RISKY",
             description=(f"Launch a {GAMBLE_NAME.lower()} for {_fmt_prop(prop, row)} and roll the dice on its "
@@ -873,6 +888,9 @@ class AssetsCog(commands.Cog):
             return
         if not gambling_here(ctx.guild):
             await ctx.send(embed=emb(f"🎲 {GAMBLE_NAME}", "Gambling was switched off here. You were not charged.", C_GOLD))
+            return
+        if property_upgrade_cost(uid, full_cost) != cost:
+            await ctx.send(embed=price_changed(f"The {GAMBLE_NAME.lower()}", property_upgrade_cost(uid, full_cost)))
             return
         before = property_daily_revenue(pid, row, current=True)
         row["gamble_pct"] = roll_gamble()

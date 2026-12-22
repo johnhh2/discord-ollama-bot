@@ -10,10 +10,17 @@ from __future__ import annotations
 import discord
 from discord import ui
 
-from src.helpers import emb, C_GREEN, C_GREY, C_GOLD
+from src.helpers import emb, C_GREEN, C_GREY, C_GOLD, C_RED
 
 
 NOT_YOURS = "Not your purchase."
+
+
+def price_changed(what: str, price: int) -> discord.Embed:
+    """The refusal when a price moved during its prompt: a global event's
+    sale can start or end at 5am while the prompt is open."""
+    return emb("🏷️ Price Changed", f"{what} now costs **{price:,} 🪙**. You were not charged; "
+                                    "buy again at the new price.", C_RED)
 
 
 class _ConfirmView(ui.View):

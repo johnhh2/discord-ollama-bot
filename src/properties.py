@@ -657,13 +657,14 @@ def pending_property_revenue(uid: int, now: float = None) -> int:
 def claimable_property_revenue(uid: int, now: float = None) -> int:
     """What the next daily claim banks right now: today's full rent (never
     capped) plus the missed-day bank (capped). 0 once today has been paid.
-    Pure read: mutates nothing.
+    An Economy Surge multiplies today's rent only. Pure read: mutates nothing.
     """
     if now is None:
         now = time.time()
     today_rent, _ = _rent_due(uid, now)
     from src.artifacts import property_revenue_boosted
-    today = property_revenue_boosted(uid, today_rent, owned_property_count(uid))
+    from src.global_events import rent_mult
+    today = property_revenue_boosted(uid, today_rent, owned_property_count(uid)) * rent_mult(now)
     return today + pending_property_revenue(uid, now)
 
 

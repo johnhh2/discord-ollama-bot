@@ -1,0 +1,344 @@
+"""Global events (src/global_events.py): the roll, each event's effect, and
+the dailies-channel announcement. See AGENTS.md: Global events."""
+import asyncio
+import random
+import time
+from types import SimpleNamespace
+
+import pytest
+
+import src.state as _state
+import src.global_events as ge
+from src.artifacts import ARTIFACTS, artifact_price, property_upgrade_cost, steal_success_chance
+from src.cogs.assets_cog import AssetsCog
+from src.cogs.dailies_cog import DAILIES_TITLE, refresh_dailies_channel
+from src.cogs.economy_cog import EconomyCog
+from src.cogs.shop_cog import ShopCog, _artifact_sell_price
+from src.economy import _ensure_user, add_balance, get_balance
+from src.properties import (
+    PROPERTIES_BY_ID, PROPERTY_UPGRADES, claimable_property_revenue, daily_revenue, property_value,
+)
+from src.property_theft import success_chance
+from tests.fakes.discord import FakeCtx, FakeGuild, FakeMember
+from tests.test_dailies import TODAY, FakeDailiesChannel, _make_cog, _pin_today, _StubBot
+
+DAY = 86400.0
+GID = 42
+
+
+def _unroll():
+    for key in (ge.DAY_KEY, ge.EVENT_KEY):
+        _state.bot_settings.pop(key, None)
+
+
+def _set_event(key: str | None, now: float | None = None):
+    _state.bot_settings[ge.DAY_KEY] = ge._day(now)
+    _state.bot_settings[ge.EVENT_KEY] = key or ge.NONE
+
+
+def _set_level(uid: int, display_level: int):
+    _state.leveling.setdefault(str(GID), {})[str(uid)] = {"level": display_level - 1}
+
+
+async def _give_property(uid: int, pid: str, *, paid_days_ago: float):
+    await _ensure_user(uid)
+    now = time.time()
+    _state.property_owners[pid] = {
+        "owner_id": uid, "acquired_at": now - 10 * DAY, "list_price": None,
+        "listed_at": None, "upgraded": False, "custom_name": None,
+    }
+    _state.economy["users"][str(uid)]["property_paid_at"] = now - paid_days_ago * DAY
+
+
+# ── the roll ──────────────────────────────────────────────────────────────────
+
+def test_one_day_in_event_day_odds_has_an_event():
+    rng = random.Random(7)
+    rolls = [ge.roll(rng) for _ in range(20_000)]
+    share = sum(r is not None for r in rolls) / len(rolls)
+    assert share == pytest.approx(1 / ge.EVENT_DAY_ODDS, abs=0.01)
+
+
+def test_the_roll_never_picks_an_event_that_isnt_live():
+    assert not ge.EVENTS["visitors"].live
+    rng = random.Random(3)
+    picked = {ge.roll(rng) for _ in range(20_000)} - {None}
+    assert picked == {e.key for e in ge.EVENTS.values() if e.live}
+
+
+def test_sales_are_rare():
+    sales = [ge.EVENTS[k].weight for k in ("artifact_sale", "upgrade_sale")]
+    others = [e.weight for e in ge.EVENTS.values() if e.live and e.key not in ("artifact_sale", "upgrade_sale")]
+    assert max(sales) < min(others)
+
+
+async def test_ensure_rolled_rolls_once_a_day(db):
+    _unroll()
+    always = SimpleNamespace(random=lambda: 0.0, choices=lambda keys, weights: ["surge"])
+    never = SimpleNamespace(random=lambda: 0.99, choices=lambda keys, weights: ["crime_wave"])
+    assert (await ge.ensure_rolled(rng=always)).key == "surge"
+    assert (await ge.ensure_rolled(rng=never)).key == "surge"  # same day: kept
+    assert ge.current(time.time() + DAY) is None              # tomorrow isn't rolled yet
+
+
+async def test_concurrent_rolls_roll_once(monkeypatch):
+    _unroll()
+    saves = []
+
+    async def _yielding_save():
+        await asyncio.sleep(0)
+        saves.append(dict(_state.bot_settings))
+    monkeypatch.setattr("src.persistence.save_bot_settings", _yielding_save)
+    surge = SimpleNamespace(random=lambda: 0.0, choices=lambda keys, weights: ["surge"])
+    wave = SimpleNamespace(random=lambda: 0.0, choices=lambda keys, weights: ["crime_wave"])
+    first, second = await asyncio.gather(ge.ensure_rolled(rng=surge), ge.ensure_rolled(rng=wave))
+    assert first.key == second.key == "surge"
+    assert all(s[ge.EVENT_KEY] == "surge" for s in saves)
+
+
+async def test_a_failed_save_is_logged_and_retried(monkeypatch):
+    _unroll()
+    calls = []
+
+    async def _flaky_save():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("db down")
+    monkeypatch.setattr("src.persistence.save_bot_settings", _flaky_save)
+    always = SimpleNamespace(random=lambda: 0.0, choices=lambda keys, weights: ["surge"])
+    assert (await ge.ensure_rolled(rng=always)).key == "surge"   # not raised
+    assert ge._unsaved
+    await ge.ensure_rolled()
+    assert len(calls) == 2 and not ge._unsaved
+    await ge.ensure_rolled()
+    assert len(calls) == 2
+
+
+def test_a_quiet_day_and_a_retired_key_are_no_event():
+    _set_event(None)
+    assert ge.rolled_for() and ge.current() is None
+    _state.bot_settings[ge.EVENT_KEY] = "gone_event"
+    assert ge.current() is None
+
+
+def test_yesterdays_event_is_over():
+    _set_event("crime_wave", time.time() - DAY)
+    assert not ge.active("crime_wave")
+
+
+# ── Economy Surge ─────────────────────────────────────────────────────────────
+
+async def test_surge_doubles_todays_rent_only(db):
+    uid = 8801
+    await _give_property(uid, "car_wash", paid_days_ago=3)   # today + two skipped days
+    rent = daily_revenue(PROPERTIES_BY_ID["car_wash"]["cost"])
+    plain = claimable_property_revenue(uid)
+    assert plain == 3 * rent
+    _set_event("surge")
+    assert claimable_property_revenue(uid) == plain + rent * (ge.SURGE_RENT_MULT - 1)
+
+
+async def test_surge_claim_message_says_why(db):
+    from src.events import claim_daily
+    uid = 8802
+    await _give_property(uid, "car_wash", paid_days_ago=1)
+    _set_event("surge")
+    claim = await claim_daily(FakeMember(uid=uid))
+    assert ge.label("surge") in claim.text
+
+
+# ── Crime Wave ────────────────────────────────────────────────────────────────
+
+def test_crime_wave_raises_steal_and_property_theft_odds():
+    base = 0.4
+    row = {"owner_id": 1, "secured": False}
+    plain_steal, plain_deed = steal_success_chance(5, base), success_chance(5, "car_wash", row)
+    _set_event("crime_wave")
+    assert steal_success_chance(5, base) == pytest.approx(plain_steal * 1.5)
+    assert success_chance(5, "car_wash", row) == pytest.approx(min(1.0, plain_deed * 1.5))
+    assert steal_success_chance(5, 0.9) == 1.0
+
+
+def test_crime_wave_raises_the_heist_but_keeps_its_cap():
+    cog = EconomyCog.__new__(EconomyCog)
+    crew = [FakeMember(uid=u) for u in (811, 812, 813)]
+    plain = cog._bankheist_chance(FakeMember(uid=810), crew, GID)
+    _set_event("crime_wave")
+    assert cog._bankheist_chance(FakeMember(uid=810), crew, GID) == pytest.approx(plain * 1.5)
+    assert ge.crime_chance(0.9, cap=0.95) == 0.95
+
+
+# ── the sales ─────────────────────────────────────────────────────────────────
+
+async def test_artifact_sale_charges_less_and_sells_back_at_half_the_catalog(db):
+    uid = 8810
+    _set_level(uid, 100)
+    art = ARTIFACTS[0]
+    _set_event("artifact_sale")
+    price = artifact_price(art)
+    assert price == art["cost"] - art["cost"] * ge.SALE_PCT // 100
+    assert _artifact_sell_price(art) == art["cost"] // 2
+    await add_balance(uid, price)
+    cog = ShopCog(bot=None)
+    await cog.shop_artifacts.callback(cog, FakeCtx(author=FakeMember(uid=uid), guild=FakeGuild(gid=GID)), "buy", "1")
+    assert _state.user_artifacts[uid][art["id"]] == 1
+    assert await get_balance(uid) == 0
+
+
+async def test_artifact_price_change_during_the_prompt_refuses(db, monkeypatch):
+    uid = 8811
+    _set_level(uid, 100)
+    art = ARTIFACTS[0]
+    _set_event("artifact_sale")
+    await add_balance(uid, art["cost"])
+
+    async def _sale_ends_then_yes(*a, **k):
+        _set_event(None)
+        return True
+    monkeypatch.setattr("src.cogs.shop_cog.confirm_purchase", _sale_ends_then_yes)
+    ctx = FakeCtx(author=FakeMember(uid=uid), guild=FakeGuild(gid=GID))
+    cog = ShopCog(bot=None)
+    await cog.shop_artifacts.callback(cog, ctx, "buy", "1")
+    assert art["id"] not in _state.user_artifacts.get(uid, {})
+    assert await get_balance(uid) == art["cost"]
+    assert "Price Changed" in ctx.sent_embeds[-1].title
+
+
+async def test_renovation_sale_charges_less_but_folds_full_cost(db):
+    uid = 8820
+    _set_level(uid, 50)
+    await _give_property(uid, "tattoo_parlor", paid_days_ago=0)
+    _, up_cost, _ = PROPERTY_UPGRADES["tattoo_parlor"]
+    _set_event("upgrade_sale")
+    cut = up_cost - up_cost * ge.SALE_PCT // 100
+    assert property_upgrade_cost(uid, up_cost) == cut
+    await add_balance(uid, cut)
+    ctx = FakeCtx(author=FakeMember(uid=uid), guild=FakeGuild(gid=GID), command_name="assets")
+    await AssetsCog.assets_upgrade.callback(AssetsCog(bot=None), ctx, name="Tattoo Parlor")
+    row = _state.property_owners["tattoo_parlor"]
+    assert row["upgraded"] is True and await get_balance(uid) == 0
+    assert property_value("tattoo_parlor", row) == PROPERTIES_BY_ID["tattoo_parlor"]["cost"] + up_cost
+
+
+@pytest.mark.parametrize("artifact", [False, True])
+@pytest.mark.parametrize("sale", [False, True])
+def test_stacked_upgrade_discounts_never_undercut_the_buyback(artifact, sale):
+    from src.properties import PROPERTY_BANK_BUYBACK_PCT, PROPERTY_SECURITY_UPGRADES
+    uid = 8830
+    if artifact:
+        _state.user_artifacts.setdefault(uid, {})["property_upgrade_discount"] = 1
+    _set_event("upgrade_sale" if sale else None)
+    costs = [c for _, c, _ in PROPERTY_UPGRADES.values()] + list(PROPERTY_SECURITY_UPGRADES.values())
+    for cost in costs:
+        assert property_upgrade_cost(uid, cost) * 100 >= cost * PROPERTY_BANK_BUYBACK_PCT, cost
+
+
+async def test_upgrade_price_change_during_the_prompt_refuses(db, monkeypatch):
+    uid = 8821
+    _set_level(uid, 50)
+    await _give_property(uid, "tattoo_parlor", paid_days_ago=0)
+    _, up_cost, _ = PROPERTY_UPGRADES["tattoo_parlor"]
+    await add_balance(uid, up_cost)
+
+    async def _sale_starts_then_yes(*a, **k):
+        _set_event("upgrade_sale")
+        return True
+    monkeypatch.setattr("src.cogs.assets_cog.confirm_purchase", _sale_starts_then_yes)
+    ctx = FakeCtx(author=FakeMember(uid=uid), guild=FakeGuild(gid=GID), command_name="assets")
+    await AssetsCog.assets_upgrade.callback(AssetsCog(bot=None), ctx, name="Tattoo Parlor")
+    assert _state.property_owners["tattoo_parlor"]["upgraded"] is False
+    assert await get_balance(uid) == up_cost
+    assert "Price Changed" in ctx.sent_embeds[-1].title
+
+
+async def test_campaign_price_change_during_the_prompt_refuses(db, monkeypatch):
+    from src.properties import gamble_cost
+    uid = 8822
+    _set_level(uid, 50)
+    await _give_property(uid, "tattoo_parlor", paid_days_ago=0)
+    await add_balance(uid, gamble_cost("tattoo_parlor"))
+
+    async def _sale_starts_then_yes(*a, **k):
+        _set_event("upgrade_sale")
+        return True
+    monkeypatch.setattr("src.cogs.assets_cog.confirm_purchase", _sale_starts_then_yes)
+    ctx = FakeCtx(author=FakeMember(uid=uid), guild=FakeGuild(gid=GID), command_name="assets")
+    await AssetsCog.assets_upgrade.callback(AssetsCog(bot=None), ctx, name="marketing Tattoo Parlor")
+    assert _state.property_owners["tattoo_parlor"].get("gamble_pct") is None
+    assert await get_balance(uid) == gamble_cost("tattoo_parlor")
+    assert "Price Changed" in ctx.sent_embeds[-1].title
+
+
+# ── the announcement ──────────────────────────────────────────────────────────
+
+async def test_event_posts_after_the_claim_embed_and_is_kept(db, monkeypatch):
+    _pin_today(monkeypatch)
+    _set_event("crime_wave")
+    _state.guild_settings[str(GID)] = {"dailies_channel": 500}
+    channel = FakeDailiesChannel(500)
+    bot = _StubBot(channel=channel)
+
+    await refresh_dailies_channel(bot, GID)
+    await refresh_dailies_channel(bot, GID)   # a second sweep doesn't repost
+
+    cfg = _state.guild_settings[str(GID)]
+    assert [m.embed.title for m in channel.sent] == [DAILIES_TITLE, ge.label("crime_wave")]
+    assert cfg["dailies_keep_ids"] == [channel.sent[1].id]
+    assert set(channel.messages) == {m.id for m in channel.sent}
+    assert cfg["global_event_posted_day"] == TODAY
+
+
+async def test_no_post_on_a_quiet_day_or_where_the_feature_is_off(db, monkeypatch):
+    _pin_today(monkeypatch)
+    _state.guild_settings[str(GID)] = {"dailies_channel": 500, "features": {"artifacts": False}}
+    channel = FakeDailiesChannel(500)
+    bot = _StubBot(channel=channel)
+    _set_event("artifact_sale")
+    await refresh_dailies_channel(bot, GID)
+    assert [m.embed.title for m in channel.sent] == [DAILIES_TITLE]
+    assert _state.guild_settings[str(GID)]["global_event_posted_day"] == TODAY
+
+
+async def test_an_unrolled_day_is_left_for_the_next_tick(db, monkeypatch):
+    _pin_today(monkeypatch)
+    _unroll()
+    _state.guild_settings[str(GID)] = {"dailies_channel": 500}
+    channel = FakeDailiesChannel(500)
+    await refresh_dailies_channel(_StubBot(channel=channel), GID)
+    assert "global_event_posted_day" not in _state.guild_settings[str(GID)]
+
+
+async def test_a_lost_claim_embed_brings_the_event_back(db, monkeypatch):
+    _pin_today(monkeypatch)
+    _set_event("surge")
+    _state.guild_settings[str(GID)] = {"dailies_channel": 500}
+    channel = FakeDailiesChannel(500)
+    bot = _StubBot(channel=channel)
+    await refresh_dailies_channel(bot, GID)
+    channel.messages.pop(_state.guild_settings[str(GID)]["dailies_message_id"])
+    channel.sent.clear()
+
+    await refresh_dailies_channel(bot, GID)
+
+    assert [m.embed.title for m in channel.sent] == [DAILIES_TITLE, ge.label("surge")]
+    assert set(channel.messages) == {m.id for m in channel.sent}
+
+
+async def test_the_tick_posts_a_missing_event_without_purging(db, monkeypatch):
+    _pin_today(monkeypatch)
+    _state.guild_settings[str(GID)] = {"dailies_channel": 500}
+    channel = FakeDailiesChannel(500)
+    bot = _StubBot(channel=channel)
+    await refresh_dailies_channel(bot, GID)                  # a quiet day: nothing posted
+    _set_event("crime_wave")
+    _state.guild_settings[str(GID)].pop("global_event_posted_day")
+    result = await channel.send(content="a fresh flip result")
+    purges = len(channel.purge_calls)
+
+    cog = _make_cog(bot)
+    await cog._reset_task.coro(cog)
+
+    assert len(channel.purge_calls) == purges
+    assert result.id in channel.messages
+    assert channel.sent[-1].embed.title == ge.label("crime_wave")
+    assert channel.sent[-1].id in _state.guild_settings[str(GID)]["dailies_keep_ids"]

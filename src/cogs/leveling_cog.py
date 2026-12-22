@@ -105,11 +105,11 @@ class LevelingCog(commands.Cog):
         # List any commands unlocked at this exact level (server-enabled only)
         # plus artifacts that just became purchasable.
         from src.level_unlocks import unlocks_at_level
-        from src.artifacts import artifacts_at_level
+        from src.artifacts import artifact_price, artifacts_at_level
         lines = [info["usage"] for _cmd, info in unlocks_at_level(lvl, guild_id)]
         if feature_enabled(guild_id, "artifacts"):
             lines += [
-                f"🏺 New artifact for sale: {art['effect']} — **{art['cost']:,} 🪙** (`!artifacts`)"
+                f"🏺 New artifact for sale: {art['effect']} — **{artifact_price(art):,} 🪙** (`!artifacts`)"
                 for art in artifacts_at_level(lvl)
             ]
         if lines:

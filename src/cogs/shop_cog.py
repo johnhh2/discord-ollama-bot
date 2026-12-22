@@ -35,8 +35,8 @@ from src.persistence import (
     save_ragebait, save_mock, save_tax, save_curse,
     save_user_artifact, delete_user_artifact, save_economy, try_set_record, save_leveling,
 )
-from src.artifacts import ARTIFACTS, RETIRED_ARTIFACTS, ALL_ARTIFACTS, owned_qty, owned_artifact_count
-from src.confirm_view import confirm_purchase, confirm_choice, confirm_prompt
+from src.artifacts import ARTIFACTS, RETIRED_ARTIFACTS, ALL_ARTIFACTS, artifact_price, owned_qty, owned_artifact_count
+from src.confirm_view import confirm_purchase, confirm_choice, confirm_prompt, price_changed
 from src.settings_views import pick_from_list, pick_from_menus
 from src.guild_config import get_guild_cfg
 from src.features import feature_enabled, disabled_feature_for
@@ -58,7 +58,7 @@ from src.config import (
     SHOP_XP_COST_PER_XP, SHOP_XP_CATCHUP_DISCOUNT_PCT, SHOP_XP_CATCHUP_COST_PER_XP,
     BOUNTY_MIN_AMOUNT, SHOP_ANNOUNCE_COST_PER_CHAR, SHOP_ANNOUNCE_MAX_COST, ANNOUNCE_MAX_TOTAL_CHARS, WYOMING_TTS_HOST,
 )
-from src import ragebait, state
+from src import global_events, ragebait, state
 
 
 # ── Per-subcommand boilerplate ────────────────────────────────────────────────
@@ -176,6 +176,12 @@ async def _release_targeted_buy(uid: int, item: str, prior: "str | None"):
     await save_economy(uid)
 
 
+def _artifact_price_text(art: dict) -> str:
+    """Today's price, struck through from the catalog's during a sale."""
+    price = artifact_price(art)
+    return f"~~{art['cost']:,}~~ {price:,} 🪙" if price != art["cost"] else f"{price:,} 🪙"
+
+
 def _artifact_sell_price(art: dict) -> int:
     """Half the catalog price, rounded down."""
     return art["cost"] // 2
@@ -195,7 +201,7 @@ def _artifact_options(uid: int, lvl: int, action: str) -> list[tuple[str, str]]:
             if owned > 0:
                 options.append((f"{i}. {art['effect'][:70]} — +{_artifact_sell_price(art):,} 🪙", art["id"]))
         elif owned < art["max"] and lvl >= art.get("level", 1):
-            options.append((f"{i}. {art['effect'][:70]} — {art['cost']:,} 🪙", art["id"]))
+            options.append((f"{i}. {art['effect'][:70]} — {artifact_price(art):,} 🪙", art["id"]))
     if action == "sell":
         for art in RETIRED_ARTIFACTS:
             if owned_qty(uid, art["id"]) > 0:
@@ -624,11 +630,13 @@ class ShopCog(commands.Cog):
                 elif lvl < req:
                     lines.append(f"~~**{i}.** {art['effect']} — **{art['cost']:,} 🪙**~~ 🔒 **Lvl {req}**")
                 else:
-                    lines.append(f"**{i}.** {art['effect']} — **{art['cost']:,} 🪙**")
+                    lines.append(f"**{i}.** {art['effect']} — **{_artifact_price_text(art)}**")
             for art in RETIRED_ARTIFACTS:
                 if owned_qty(uid, art["id"]) > 0:
                     lines.append(f"**Retired:** {art['effect']} — ✅ **Owned** · sells for {_artifact_sell_price(art):,} 🪙")
             lines.append("")
+            if global_events.active("artifact_sale"):
+                lines.append(f"{global_events.label('artifact_sale')}: {global_events.SALE_PCT}% off every artifact today.")
             lines.append("Buy one with `!artifacts buy`, or sell one back for half its price with `!artifacts sell`.")
             await send_ephemeral(ctx, embed=emb("🏺 Artifacts", "\n".join(lines), C_PURPLE))
             # Buy / Sell buttons under the listing; a pick runs the typed branch.
@@ -734,12 +742,17 @@ class ShopCog(commands.Cog):
             await ctx.send(embed=emb("🏺 Already Owned", "You already own that artifact.", C_PURPLE))
             return
 
-        cost = 0 if uid in state.godmode_users else art["cost"]
+        cost = 0 if uid in state.godmode_users else artifact_price(art)
+        sale = (f"\n{global_events.label('artifact_sale')}: {global_events.SALE_PCT}% off today."
+                if cost and cost != art["cost"] else "")
         if not await confirm_purchase(
             ctx, title="🏺 Buy Artifact",
-            description=f"{art['effect']} — permanent and yours forever.",
+            description=f"{art['effect']} — permanent and yours forever.{sale}",
             cost=cost, payer=ctx.author,
         ):
+            return
+        if cost and artifact_price(art) != cost:
+            await ctx.send(embed=price_changed("That artifact", artifact_price(art)))
             return
 
         # Gate-and-claim runs synchronously before the charge await so a
@@ -759,7 +772,7 @@ class ShopCog(commands.Cog):
         acquired = state.user_artifact_acquired_at.setdefault(uid, {})
         if not prior:
             acquired[art["id"]] = time.time()
-        if not await shop_charge(ctx, uid, cost, cost_label=f"{art['cost']:,}"):
+        if not await shop_charge(ctx, uid, cost, cost_label=f"{artifact_price(art):,}"):
             if prior:
                 owned[art["id"]] = prior
             else:

@@ -15,7 +15,7 @@ from __future__ import annotations
 import discord
 from discord import ui
 
-from src import property_theft, state
+from src import global_events, property_theft, state
 from src.features import feature_enabled
 from src.helpers import C_GOLD, C_GREY, emb, format_duration
 from src.permissions import is_silenced
@@ -124,6 +124,9 @@ class StealView(ui.View):
             lines.append(f"Pick one of **{self.target.display_name}**'s properties below.")
         elif odds is not None:
             lines += self._property_lines(odds)
+        if odds is not None and global_events.active("crime_wave"):
+            lines.append(f"{global_events.label('crime_wave')}: the success odds above include "
+                         f"today's boost of up to {global_events.CRIME_WAVE_PCT}%.")
         if blocked:
             lines.append(f"\n{blocked}")
         e = emb(f"🦹 Rob {self.target.display_name}", "\n".join(lines), C_GOLD)

@@ -244,8 +244,10 @@ def scratchoff_daily_cap(uid: int) -> int:
 
 
 def steal_success_chance(uid: int, base: float) -> float:
-    """!steal escape chance for this thief after artifact boosts."""
-    return min(1.0, base * (1 + _owned_total(uid, "steal_boost_pct") / 100))
+    """!steal escape chance for this thief after artifact boosts and any
+    Crime Wave. Wallet and property steals both read it."""
+    from src.global_events import crime_chance
+    return crime_chance(min(1.0, base * (1 + _owned_total(uid, "steal_boost_pct") / 100)))
 
 
 def crime_catch_chance(uid: int, base: float) -> float:
@@ -276,11 +278,27 @@ def has_heist_partner(uid: int) -> bool:
 
 
 def property_upgrade_cost(uid: int, base_cost: int) -> int:
-    """What this buyer pays for a property upgrade after artifact discounts.
-    Only the charge shrinks — the full catalog cost still folds into the
-    deed's value (src/properties.py property_value)."""
+    """What this buyer pays for a property upgrade after artifact discounts
+    and any Renovation Sale. Only the charge shrinks — the full catalog cost
+    still folds into the deed's value (src/properties.py property_value).
+    Never below the bank's buyback share of that cost, or stacked discounts
+    could be sold back to the bank at a profit."""
+    from src.global_events import sale_price
+    from src.properties import PROPERTY_BANK_BUYBACK_PCT
     pct = min(_owned_total(uid, "property_upgrade_discount_pct"), 100)
-    return base_cost - base_cost * pct // 100
+    price = sale_price("upgrade_sale", base_cost - base_cost * pct // 100)
+    return max(price, -(-base_cost * PROPERTY_BANK_BUYBACK_PCT // 100))
+
+
+def has_upgrade_discount(uid: int) -> bool:
+    return _owned_total(uid, "property_upgrade_discount_pct") > 0
+
+
+def artifact_price(art: dict) -> int:
+    """What an artifact costs today: its catalog cost, less any Artifact
+    Sale. Sell-backs stay half the catalog cost, so a sale can't be resold."""
+    from src.global_events import sale_price
+    return sale_price("artifact_sale", art["cost"])
 
 
 def property_accrual_cap_bonus(uid: int) -> int:
