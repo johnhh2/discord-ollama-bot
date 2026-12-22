@@ -5,6 +5,7 @@ import random
 import time
 from types import SimpleNamespace
 
+import discord
 import pytest
 
 import src.state as _state
@@ -369,36 +370,166 @@ async def test_rig_event_is_global_admin_and_hidden():
 
 @pytest.mark.parametrize("typed", ["crime wave", "Crime_Wave", "crimewave"])
 async def test_rig_event_sets_todays_event_by_name_or_key(db, typed):
-    ctx = await _rig(name=typed)
+    ctx = await _rig(name=f"{typed} today")
     assert ge.active("crime_wave")
     assert "Rigged" in ctx.sent_embeds[-1].title
 
 
 async def test_rig_event_none_makes_a_quiet_day(db):
     _set_event("surge")
-    await _rig(name="none")
+    await _rig(name="none today")
     assert ge.rolled_for() and ge.current() is None
 
 
 async def test_rig_event_refuses_unknown_and_not_live_events(db):
     _set_event("surge")
-    ctx = await _rig(name="meteor shower")
+    ctx = await _rig(name="meteor shower today")
     assert "Unknown" in ctx.sent_embeds[-1].title
-    ctx = await _rig(name="visitor day")
+    ctx = await _rig(name="visitor day today")
     assert "Not Available" in ctx.sent_embeds[-1].title
     assert ge.active("surge")                               # neither changed anything
 
 
-async def test_bare_rig_event_picks_from_the_live_events(db, monkeypatch):
+def _answer_day(monkeypatch, when):
+    seen = {}
+
+    async def _choose(ctx, *, choices, **kwargs):
+        seen["choices"] = choices
+        return when
+    monkeypatch.setattr("src.gambling.slots.confirm_choice", _choose)
+    return seen
+
+
+@pytest.mark.parametrize("when, extra", [("today", []), ("tomorrow", ["roll"])])
+async def test_bare_rig_event_asks_the_day_then_picks_from_the_live_events(db, monkeypatch, when, extra):
     seen = {}
 
     async def _pick(ctx, *, options, **kwargs):
         seen["options"] = [v for _, v in options]
         return ["artifact_sale"]
     monkeypatch.setattr("src.gambling.slots.pick_from_list", _pick)
+    _answer_day(monkeypatch, when)
     await _rig()
-    assert seen["options"] == [e.key for e in ge.EVENTS.values() if e.live] + ["none"]
-    assert ge.active("artifact_sale")
+    assert seen["options"] == [e.key for e in ge.EVENTS.values() if e.live] + ["none"] + extra
+    assert ge.active("artifact_sale") == (when == "today")
+    assert ge.queued() == (None if when == "today" else "artifact_sale")
+
+
+async def test_rig_event_without_a_day_asks_with_tomorrow_highlighted(db, monkeypatch):
+    seen = _answer_day(monkeypatch, None)                  # the prompt cancelled
+    await _rig(name="surge")
+    assert [c["value"] for c in seen["choices"] if c.get("default")] == ["tomorrow"]
+    assert ge.current() is None and ge.queued() is None
+
+
+async def test_rig_event_answered_tomorrow_queues_it(db, monkeypatch):
+    _answer_day(monkeypatch, "tomorrow")
+    ctx = await _rig(name="surge")
+    assert ge.current() is None and ge.queued() == "surge"
+    assert "Tomorrow's event" in ctx.sent_embeds[-1].description
+
+
+# ── a rig for tomorrow ────────────────────────────────────────────────────────
+
+_ROLLS_CRIME = SimpleNamespace(random=lambda: 0.0, choices=lambda keys, weights: ["crime_wave"])
+_ROLLS_QUIET = SimpleNamespace(random=lambda: 0.99, choices=lambda keys, weights: ["crime_wave"])
+
+
+async def test_tomorrows_rig_leaves_today_and_replaces_the_next_roll(db):
+    _set_event("upgrade_sale")
+    await _rig(name="surge tomorrow")
+    assert ge.active("upgrade_sale")                        # today untouched
+    tomorrow = time.time() + DAY
+    assert (await ge.ensure_rolled(tomorrow, rng=_ROLLS_CRIME)).key == "surge"
+    assert ge.NEXT_KEY not in _state.bot_settings           # used once
+    assert ge.current(tomorrow + DAY) is None
+    assert (await ge.ensure_rolled(tomorrow + DAY, rng=_ROLLS_CRIME)).key == "crime_wave"
+
+
+async def test_a_quiet_tomorrow_beats_a_roll_that_would_have_an_event(db):
+    await _rig(name="none tomorrow")
+    assert ge.queued() == ge.NONE
+    assert await ge.ensure_rolled(time.time() + DAY, rng=_ROLLS_CRIME) is None
+
+
+async def test_roll_tomorrow_clears_the_rig(db):
+    await _rig(name="surge tomorrow")
+    ctx = await _rig(name="roll tomorrow")
+    assert ge.queued() is None and "Unrigged" in ctx.sent_embeds[-1].title
+    assert (await ge.ensure_rolled(time.time() + DAY, rng=_ROLLS_CRIME)).key == "crime_wave"
+
+
+async def test_roll_today_is_refused(db):
+    _set_event("surge")
+    ctx = await _rig(name="roll today")
+    assert "Already Rolled" in ctx.sent_embeds[-1].title and ge.active("surge")
+
+
+async def test_a_rig_the_bot_slept_through_expires(db):
+    await _rig(name="surge tomorrow")
+    assert await ge.ensure_rolled(time.time() + 2 * DAY, rng=_ROLLS_QUIET) is None
+    assert ge.NEXT_KEY not in _state.bot_settings
+
+
+async def test_a_rig_made_before_todays_roll_survives_it(db):
+    _unroll()                                               # just after 5am: today not rolled yet
+    await ge.set_tomorrow("surge")                          # its own ensure_rolled rolls today
+    assert ge.rolled_for() and ge.queued() == "surge"
+    assert (await ge.ensure_rolled(time.time() + DAY, rng=_ROLLS_QUIET)).key == "surge"
+
+
+async def test_a_rigged_event_retired_by_its_day_rolls_as_usual(db, monkeypatch):
+    await ge.set_tomorrow("surge")
+    monkeypatch.setitem(ge.EVENTS, "surge", ge.EVENTS["surge"].__class__(
+        **{**ge.EVENTS["surge"].__dict__, "live": False}))
+    assert (await ge.ensure_rolled(time.time() + DAY, rng=_ROLLS_CRIME)).key == "crime_wave"
+
+
+async def test_a_day_prompt_answered_after_5am_rigs_nothing(db, monkeypatch):
+    days = iter(["100", "101"])                              # the prompt straddles the reset
+    real_day = ge._day
+    monkeypatch.setattr(ge, "_day", lambda now: next(days) if now is None else real_day(now))
+    _answer_day(monkeypatch, "tomorrow")
+    ctx = await _rig(name="surge")
+    assert "Rolled Over" in ctx.sent_embeds[-1].title
+    assert ge.NEXT_KEY not in _state.bot_settings
+
+
+async def test_a_dropped_rig_is_logged(db, caplog):
+    await ge.set_tomorrow("surge")
+    with caplog.at_level("WARNING"):
+        await ge.ensure_rolled(time.time() + 2 * DAY, rng=_ROLLS_QUIET)
+    assert "dropped surge" in caplog.text
+
+
+async def test_tomorrows_rig_survives_a_restart_and_roll_clears_its_row(db, monkeypatch):
+    from src.persistence.settings import save_bot_settings as real_save
+    from tests.test_admin_log_channel import _read_bot_setting
+    monkeypatch.setattr("src.persistence.save_bot_settings", real_save)
+    await ge.set_tomorrow("crime_wave")
+    assert await _read_bot_setting(ge.NEXT_KEY) == f"{ge.tomorrow()}:crime_wave"
+    await ge.clear_tomorrow()
+    assert await _read_bot_setting(ge.NEXT_KEY) is None
+
+
+async def test_set_tomorrow_refuses_an_event_that_isnt_live(db):
+    with pytest.raises(ValueError):
+        await ge.set_tomorrow("visitors")
+    assert ge.queued() is None
+
+
+async def test_the_rig_form_shows_tomorrows_rig(db, monkeypatch):
+    from src.gambling.slots import SlotsCog
+    from tests.test_money_flows import _StubBot as _MoneyBot
+    seen = {}
+
+    async def _form(ctx, *, description, **kwargs):
+        seen["description"] = description
+    monkeypatch.setattr("src.gambling.slots.open_form", _form)
+    await ge.set_tomorrow("crime_wave")
+    cog = SlotsCog(bot=_MoneyBot())
+    await cog._rig_form(_rig_ctx(), kind=None, target=None, qty=None)
+    assert f"**Tomorrow's global event (rigged):** {ge.label('crime_wave')}" in seen["description"]
 
 
 async def test_a_rigged_event_replaces_the_announcement(db, monkeypatch):
@@ -410,7 +541,7 @@ async def test_a_rigged_event_replaces_the_announcement(db, monkeypatch):
     await refresh_dailies_channel(bot, GID)
     surge_post = channel.sent[-1]
 
-    await _rig(name="crime wave")
+    await _rig(name="crime wave today")
     cog = _make_cog(bot)
     await cog._reset_task.coro(cog)
     await cog._reset_task.coro(cog)                         # settled: no second post
@@ -470,6 +601,120 @@ async def test_overlapping_posts_replace_once(db, monkeypatch):
     await ge.set_today("crime_wave")
     await asyncio.gather(post_global_event(bot, GID), post_global_event(bot, GID))
     assert [m.embed.title for m in channel.sent].count(ge.label("crime_wave")) == 1
+
+
+class _Resp503:
+    status = 503
+    reason = "Service Unavailable"
+
+
+class _ManyChannelsBot(_StubBot):
+    def __init__(self, channels):
+        super().__init__()
+        self._channels = {c.id: c for c in channels}
+
+    def get_channel(self, ch_id):
+        return self._channels.get(ch_id)
+
+
+async def test_the_event_posts_in_every_servers_dailies_channel(db, monkeypatch):
+    _pin_today(monkeypatch)
+    channels = [FakeDailiesChannel(500 + i) for i in range(3)]
+    for i, channel in enumerate(channels):
+        _state.guild_settings[str(GID + i)] = {"dailies_channel": channel.id}
+    bot = _ManyChannelsBot(channels)
+    cog = _make_cog(bot)
+    await cog._reset_task.coro(cog)                         # the 5am reset: a quiet day
+    _set_event("crime_wave")                                # then rigged for today
+    await cog._reset_task.coro(cog)
+
+    for i, channel in enumerate(channels):
+        assert [m.embed.title for m in channel.sent] == [DAILIES_TITLE, ge.label("crime_wave")]
+        assert channel.sent[-1].id in _state.guild_settings[str(GID + i)]["dailies_keep_ids"]
+
+
+async def test_the_event_post_outlives_the_five_minute_sweep(db, monkeypatch):
+    from src.cogs.dailies_cog import _delete_unless_kept
+    from tests.test_dailies import _sweeper_msg
+    channel, _ = await _posted_surge(monkeypatch)
+    probe = _sweeper_msg(channel.sent[-1].id)
+    await _delete_unless_kept(probe, 0)
+    probe.delete.assert_not_awaited()
+
+
+async def test_a_failed_post_is_retried_next_tick(db, monkeypatch):
+    _pin_today(monkeypatch)
+    _set_event("surge")
+    _state.guild_settings[str(GID)] = {"dailies_channel": 500}
+    channel = FakeDailiesChannel(500)
+    real_send = channel.send
+
+    async def _send(*args, embed=None, **kwargs):
+        if embed is not None and embed.title == ge.label("surge"):
+            raise discord.HTTPException(_Resp503(), "unavailable")
+        return await real_send(*args, embed=embed, **kwargs)
+    channel.send = _send
+    bot = _StubBot(channel=channel)
+    await refresh_dailies_channel(bot, GID)
+    assert [m.embed.title for m in channel.sent] == [DAILIES_TITLE]
+
+    channel.send = real_send
+    cog = _make_cog(bot)
+    await cog._reset_task.coro(cog)
+    assert [m.embed.title for m in channel.sent] == [DAILIES_TITLE, ge.label("surge")]
+
+
+async def test_a_failed_post_keeps_a_stamp_another_refresh_wrote(db, monkeypatch):
+    from src.cogs.dailies_cog import _post_global_event
+    _pin_today(monkeypatch)
+    _set_event("surge")
+    cfg = _state.guild_settings.setdefault(str(GID), {"dailies_channel": 500})
+    channel = FakeDailiesChannel(500)
+    real_send = channel.send
+
+    async def _send(*args, embed=None, **kwargs):
+        # The settings refresh posts while this send is in flight.
+        cfg["global_event_message_id"] = (await real_send(embed=embed)).id
+        raise discord.HTTPException(_Resp503(), "unavailable")
+    channel.send = _send
+    await _post_global_event(channel, cfg, GID, TODAY)
+    assert cfg["global_event_posted_day"] == TODAY
+
+
+async def test_a_forbidden_post_is_not_retried_every_minute(db, monkeypatch):
+    _pin_today(monkeypatch)
+    _set_event("surge")
+    _state.guild_settings[str(GID)] = {"dailies_channel": 500}
+    channel = FakeDailiesChannel(500)
+    real_send = channel.send
+    attempts = []
+
+    async def _send(*args, embed=None, **kwargs):
+        if embed is not None and embed.title == ge.label("surge"):
+            attempts.append(1)
+            raise discord.Forbidden(_Resp503(), "missing access")
+        return await real_send(*args, embed=embed, **kwargs)
+    channel.send = _send
+    bot = _StubBot(channel=channel)
+    await refresh_dailies_channel(bot, GID)
+    cog = _make_cog(bot)
+    await cog._reset_task.coro(cog)
+    assert len(attempts) == 1
+
+
+async def test_a_deleted_event_post_comes_back_on_the_next_refresh(db, monkeypatch):
+    channel, bot = await _posted_surge(monkeypatch)
+    cfg = _state.guild_settings[str(GID)]
+    gone = channel.sent[-1].id
+    channel.messages.pop(gone)                              # a mod deleted it
+    await refresh_dailies_channel(bot, GID)                 # the boot sweep
+
+    assert [m.embed.title for m in channel.sent] == [DAILIES_TITLE, ge.label("surge"), ge.label("surge")]
+    assert channel.sent[-1].id in channel.messages
+    assert cfg["dailies_keep_ids"] == [channel.sent[-1].id]
+    assert cfg["global_event_message_id"] == channel.sent[-1].id
+    await refresh_dailies_channel(bot, GID)
+    assert len(channel.sent) == 3                           # present now: not posted again
 
 
 async def test_disabling_the_dailies_channel_removes_the_event_post(db, monkeypatch):

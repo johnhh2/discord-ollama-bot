@@ -71,6 +71,7 @@ def reset_bot_state(monkeypatch):
     import src.global_events as _global_events
     _state.bot_settings[_global_events.DAY_KEY] = _global_events._day(None)
     _state.bot_settings[_global_events.EVENT_KEY] = _global_events.NONE
+    _state.bot_settings.pop(_global_events.NEXT_KEY, None)
     monkeypatch.setattr(_global_events, "_unsaved", False)
 
     # Reset per-test state that newer tests mutate. Existing tests don't touch
@@ -331,6 +332,7 @@ def reset_bot_state(monkeypatch):
     monkeypatch.setattr(_announce_cog_mod, "open_form", _dismissed)  # `!announce` with a piece missing
     import src.gambling.slots as _slots_mod
     monkeypatch.setattr(_slots_mod, "open_form", _dismissed)  # `!rig` without a game or player
+    monkeypatch.setattr(_slots_mod, "confirm_choice", _dismissed)  # `!rig event` without today/tomorrow
     import src.cogs.counter_cog as _counter_cog_mod
     for _prompt in ("open_form", "pick_from_list", "pick_users"):  # bare `!counter add|remove|addperm|removeperm`
         monkeypatch.setattr(_counter_cog_mod, _prompt, _dismissed)

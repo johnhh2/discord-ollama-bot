@@ -154,10 +154,21 @@ async def refresh_dailies_channel(bot, guild_id: int):
         cfg.pop("dailies_keep_ids", None)
         for key in ("global_event_posted_day", "global_event_message_id"):
             cfg.pop(key, None)  # the purge takes the event post too
+    seen: set[int] = set()
+
+    def _purgeable(m) -> bool:
+        seen.add(m.id)
+        return m.id not in keep_ids
     try:
-        await channel.purge(limit=None, check=lambda m: m.id not in keep_ids, bulk=True)
+        await channel.purge(limit=None, check=_purgeable, bulk=True)
     except (discord.Forbidden, discord.HTTPException):
         logging.warning("[dailies] guild=%s purge failed (missing Manage Messages?)", guild_id)
+    else:
+        # The purge read the whole channel: a kept event post that's gone (a
+        # mod deleted it) is posted again below.
+        event_id = cfg.get("global_event_message_id")
+        if claim_msg is not None and event_id is not None and event_id not in seen:
+            _forget_event_post(cfg, event_id)
 
     if claim_msg is None:
         try:
@@ -199,12 +210,19 @@ def _event_posted(cfg: dict, today: str) -> bool:
     return cfg.get("global_event_posted_day") == today and cfg.get("global_event_posted_key") == _event_key()
 
 
+def _forget_event_post(cfg: dict, message_id: int) -> None:
+    """Unstamp a vanished event post so the next refresh or tick posts it again."""
+    for key in ("global_event_posted_day", "global_event_posted_key", "global_event_message_id"):
+        cfg.pop(key, None)
+    cfg["dailies_keep_ids"] = [mid for mid in cfg.get("dailies_keep_ids", []) if mid != message_id]
+
+
 async def _post_global_event(channel, cfg: dict, guild_id: int, today: str) -> None:
     """Post today's global event under the claim embed, kept until the next
     reset purges it, replacing a post of a different event from earlier
     today. Skipped where its feature is off. Not stamped until the day is
-    rolled, so the next tick tries again; a failed send is stamped anyway
-    rather than retried every minute."""
+    rolled, so the next tick tries again. A failed send is retried on the next
+    tick, except Forbidden, which would only fail again every minute."""
     if _event_posted(cfg, today) or not global_events.rolled_for():
         return
     old = cfg.pop("global_event_message_id", None)
@@ -212,7 +230,7 @@ async def _post_global_event(channel, cfg: dict, guild_id: int, today: str) -> N
     event = global_events.current()
     # Stamped before any await, so an overlapping refresh can't post it too.
     cfg["global_event_posted_day"] = today
-    cfg["global_event_posted_key"] = _event_key()
+    cfg["global_event_posted_key"] = key = _event_key()
     if replacing:
         cfg["dailies_keep_ids"] = [mid for mid in cfg.get("dailies_keep_ids", []) if mid != old]
         await delete_event_post(channel, old, guild_id)
@@ -220,8 +238,15 @@ async def _post_global_event(channel, cfg: dict, guild_id: int, today: str) -> N
         return
     try:
         msg = await channel.send(embed=_global_event_embed(event), silent=True)
+    except discord.Forbidden:
+        logging.warning("[dailies] guild=%s can't post the global event (missing permissions)", guild_id)
+        return
     except discord.HTTPException:
-        logging.warning("[dailies] guild=%s couldn't post the global event", guild_id)
+        logging.warning("[dailies] guild=%s couldn't post the global event; retrying next tick", guild_id)
+        # Unless a rig or another refresh re-stamped it meanwhile.
+        if (cfg.get("global_event_posted_day") == today and cfg.get("global_event_posted_key") == key
+                and "global_event_message_id" not in cfg):
+            cfg.pop("global_event_posted_day", None)
         return
     keep_until_reset(cfg, msg.id)
     cfg["global_event_message_id"] = msg.id

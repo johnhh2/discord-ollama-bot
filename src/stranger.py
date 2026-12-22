@@ -15,7 +15,9 @@ insurance tier, so the lowest tier loses a little by gambling, every better
 one wins, and no cover loses more, whatever mix of rent and cash the player
 holds. Consumables, the campaign and jail count as zero coins.
 
-Everything here is pure; randomness comes through a passed-in `rng`.
+Everything here is pure; randomness comes through a passed-in `rng`. A
+visitor's result in the dailies channel goes through
+`keep_message_in_dailies_channel` (see AGENTS.md: Global events).
 """
 from __future__ import annotations
 

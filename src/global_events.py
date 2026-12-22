@@ -27,6 +27,9 @@ SALE_PCT = 10
 DAY_KEY = "global_event_day"
 EVENT_KEY = "global_event"
 NONE = "none"
+# `!rig event … tomorrow`: "<day>:<key>", used by that day's roll instead of
+# rolling. The day is in the value so a queue the bot slept through expires.
+NEXT_KEY = "global_event_next"
 # A roll whose save failed: kept in memory and saved again by the next
 # ensure_rolled, so a restart can't re-roll a day players already saw.
 _unsaved = False
@@ -96,8 +99,10 @@ async def ensure_rolled(now: float | None = None, rng=random) -> GlobalEvent | N
     claim calls this, and the roll still holds in memory."""
     global _unsaved
     if not rolled_for(now):
-        state.bot_settings[DAY_KEY] = _day(now)
-        state.bot_settings[EVENT_KEY] = roll(rng) or NONE
+        day = _day(now)
+        rigged = _take_queued(day)
+        state.bot_settings[DAY_KEY] = day
+        state.bot_settings[EVENT_KEY] = rigged if rigged is not None else roll(rng) or NONE
         _unsaved = True
     if _unsaved:
         from src.persistence import save_bot_settings
@@ -109,16 +114,67 @@ async def ensure_rolled(now: float | None = None, rng=random) -> GlobalEvent | N
     return current(now)
 
 
+def _take_queued(day: str) -> str | None:
+    """The key rigged for `day`, if it can still run. Pops the queue unless
+    it is for a later day (rigged just after 5am, before today rolled)."""
+    day_text, _, key = state.bot_settings.get(NEXT_KEY, "").partition(":")
+    if day_text.isdigit() and int(day_text) > int(day):
+        return None
+    state.bot_settings.pop(NEXT_KEY, None)
+    if not day_text:
+        return None
+    if day_text != day:
+        logging.warning("[global_events] dropped %s rigged for day %s: rolling day %s", key, day_text, day)
+        return None
+    if key == NONE or (key in EVENTS and EVENTS[key].live):
+        return key
+    logging.warning("[global_events] dropped %s rigged for day %s: it can't run", key, day)
+    return None
+
+
+def _check_live(key: str | None) -> None:
+    if key is not None and not EVENTS[key].live:
+        raise ValueError(f"{key} isn't live")
+
+
 async def set_today(key: str | None) -> GlobalEvent | None:
     """Replace today's event (`!rig event`), None for a quiet day. Only live
     events: one that isn't live has no effect to run."""
     global _unsaved
-    if key is not None and not EVENTS[key].live:
-        raise ValueError(f"{key} isn't live")
+    _check_live(key)
     state.bot_settings[DAY_KEY] = _day(None)
     state.bot_settings[EVENT_KEY] = key or NONE
     _unsaved = True
     return await ensure_rolled()
+
+
+def tomorrow() -> str:
+    return str(int(_day(None)) + 1)
+
+
+async def set_tomorrow(key: str | None) -> None:
+    """Make the next gameplay day's event `key` (`!rig event … tomorrow`),
+    None for a quiet day, instead of rolling it."""
+    global _unsaved
+    _check_live(key)
+    state.bot_settings[NEXT_KEY] = f"{tomorrow()}:{key or NONE}"
+    _unsaved = True
+    await ensure_rolled()
+
+
+async def clear_tomorrow() -> None:
+    """Let the next gameplay day roll as usual."""
+    global _unsaved
+    if state.bot_settings.pop(NEXT_KEY, None) is not None:
+        _unsaved = True
+    await ensure_rolled()
+
+
+def queued() -> str | None:
+    """The key rigged for the next gameplay day (NONE for a quiet one), or
+    None when it will roll as usual."""
+    day_text, _, key = state.bot_settings.get(NEXT_KEY, "").partition(":")
+    return key if day_text == tomorrow() else None
 
 
 def find(text: str) -> GlobalEvent | None:

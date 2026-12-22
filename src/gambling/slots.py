@@ -30,6 +30,7 @@ from src.config import (
     SLOT_JACKPOT_BONUS_MIN_BET, SLOT_JACKPOT_BONUS_MAX_BET, SLOT_JACKPOT_BONUS_MAX_MULT,
 )
 from src import global_events, state
+from src.confirm_view import confirm_choice
 from src.forwarding import forward
 from src.settings_views import Field, open_form, pick_from_list
 
@@ -415,12 +416,19 @@ class SlotsCog(commands.Cog):
             "🦹 **Steal**: how many steal attempts succeed. Default 1.",
             "",
             "Type `cancel` as the amount to clear that game's rig. `!unrig @user` clears all of them.",
-            "🌐 **Global event**: `!rig event <name|none>` sets today's event for everyone (no player).",
+            "🌐 **Global event**: `!rig event <name|none|roll> <today|tomorrow>` sets the event for everyone "
+            "(no player); `roll tomorrow` undoes tomorrow's rig.",
         ]
         if active:
             desc += ["", "**Active riggings:**", *active]
+        events = []
         if (event := global_events.current()) is not None:
-            desc += ["", f"**Today's global event:** {global_events.label(event.key)}"]
+            events.append(f"**Today's global event:** {global_events.label(event.key)}")
+        if (queued := global_events.queued()) is not None:
+            events.append(f"**Tomorrow's global event (rigged):** "
+                          f"{'none' if queued == global_events.NONE else global_events.label(queued)}")
+        if events:
+            desc += ["", *events]
         values = await open_form(
             ctx, title="🎰 Rig", description="\n".join(desc), button="Rig…",
             fields=(
@@ -604,42 +612,84 @@ class SlotsCog(commands.Cog):
         ))
 
     @cmd_rig.command(name="event", hidden=True,
-                     help="Set today's global event for everyone, or none for a quiet day",
-                     usage="[event name|none]")
+                     help="Set today's or tomorrow's global event for everyone, or none for a quiet day",
+                     usage="[event name|none|roll] [today|tomorrow]")
     async def cmd_rig_event(self, ctx: commands.Context, *, name: str = None):
-        """Hidden admin-only command: replace today's global event bot-wide.
-        Bare, a picker. Its effects start at once; the dailies channels'
-        announcements follow on DailiesCog's next tick."""
+        """Hidden admin-only command: set the global event bot-wide. Without
+        `today` or `tomorrow` it asks which; bare, it also picks the event.
+        Today's starts at once and the dailies channels show it on
+        DailiesCog's next tick; tomorrow's replaces the 5am roll."""
+        words = (name or "").split()
+        when = words.pop().lower() if words and words[-1].lower() in ("today", "tomorrow") else None
+        name = " ".join(words) or None
+        reset = next_daily_reset_ts()
+        started = global_events._day(None)
+        if when is None:
+            when = await confirm_choice(
+                ctx, title="🌐 Rig Global Event", payer=ctx.author,
+                description=f"**Today** starts now and ends <t:{reset}:R>.\n"
+                            f"**Tomorrow** starts at the next reset, <t:{reset}:f>, instead of its roll.",
+                choices=[{"label": "Today", "value": "today"},
+                         {"label": "Tomorrow", "value": "tomorrow", "default": True}],
+            )
+            if when is None:
+                return
+        today = when == "today"
         if name is None:
             options = [(global_events.label(e.key), e.key) for e in global_events.EVENTS.values() if e.live]
+            options.append(("No event (a quiet day)", "none"))
+            if not today:
+                options.append(("Roll as usual", "roll"))
             picked = await pick_from_list(
-                ctx, title="🌐 Rig Global Event", multi=False,
-                description="Pick today's event for everyone, replacing whatever was rolled.",
-                options=options + [("No event (a quiet day)", "none")],
+                ctx, title="🌐 Rig Global Event", multi=False, options=options,
+                description="Pick today's event for everyone, replacing whatever was rolled." if today
+                else "Pick tomorrow's event for everyone, instead of its roll.",
             )
             if not picked:
                 return
             name = picked[0]
-        if name.lower() in ("none", "off", "cancel", "quiet"):
-            await global_events.set_today(None)
-            await ctx.send(embed=emb("🌐 Global Event Cleared", "No global event today.", C_GOLD))
+        if global_events._day(None) != started:
+            # 5am passed during the prompts: "today" and "tomorrow" moved.
+            await ctx.send(embed=emb("❌ Day Rolled Over", "The dailies reset while you picked. "
+                                     "Run `!rig event` again.", C_RED))
+            return
+        word = name.lower()
+        if word in ("roll", "random", "cancel", "clear"):
+            if today:
+                await ctx.send(embed=emb("❌ Already Rolled", "Today's event has rolled. Pick an event, "
+                                         "or `none` for a quiet day.", C_RED))
+                return
+            await global_events.clear_tomorrow()
+            await ctx.send(embed=emb("🌐 Global Event Unrigged",
+                                     f"Tomorrow's event rolls as usual at <t:{reset}:f>.", C_GOLD))
+            return
+        if word in ("none", "off", "quiet"):
+            if today:
+                await global_events.set_today(None)
+                await ctx.send(embed=emb("🌐 Global Event Cleared", "No global event today.", C_GOLD))
+            else:
+                await global_events.set_tomorrow(None)
+                await ctx.send(embed=emb("🌐 Global Event Cleared",
+                                         f"No global event tomorrow, from <t:{reset}:f>.", C_GOLD))
             return
         event = global_events.find(name)
         if event is None:
             names = ", ".join(f"`{e.key}`" for e in global_events.EVENTS.values() if e.live)
-            await ctx.send(embed=emb("❌ Unknown Event", f"Events: {names}, or `none`.", C_RED))
+            await ctx.send(embed=emb("❌ Unknown Event", f"Events: {names}, `none` or `roll`.", C_RED))
             return
         if not event.live:
             await ctx.send(embed=emb("❌ Not Available", f"{global_events.label(event.key)} has no effect yet, "
                                      "so it can't run.", C_RED))
             return
-        await global_events.set_today(event.key)
-        await ctx.send(embed=emb(
-            "🌐 Global Event Rigged",
-            f"Today's event is now **{global_events.label(event.key)}** for everyone until "
-            f"<t:{next_daily_reset_ts()}:R>: {event.body}\nThe dailies channels show it within a minute.",
-            C_GOLD,
-        ))
+        if today:
+            await global_events.set_today(event.key)
+            body = (f"Today's event is now **{global_events.label(event.key)}** for everyone until "
+                    f"<t:{reset}:R>: {event.body}\nThe dailies channels show it within a minute.")
+        else:
+            await global_events.set_tomorrow(event.key)
+            body = (f"Tomorrow's event will be **{global_events.label(event.key)}** for everyone, from "
+                    f"<t:{reset}:f>: {event.body}\nThe dailies channels post it at that reset.")
+        await ctx.send(embed=emb("🌐 Global Event Rigged", body, C_GOLD))
 
     @commands.command(name="unrig", hidden=True)
     async def cmd_unrig(self, ctx: commands.Context, target: Optional[GlobalUser] = None):
