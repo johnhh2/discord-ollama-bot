@@ -3,8 +3,7 @@
 Once per gameplay-day, at the first minute-loop tick after the 5am CT reset,
 `run_property_release` measures the economy and admits every pool deed whose
 threshold it has passed. Nothing refills: a sold deed stays sold, and no rule
-here looks at how many deeds of a tier are unsold. A retired pool deed
-(properties.is_retired) is never admitted.
+here looks at how many deeds of a tier are unsold.
 
 The measure is a development index D, three quarters ownership and one
 quarter wealth:
@@ -29,7 +28,7 @@ scaling with the economy instead of stopping at the catalog's end.
 The per-player cap is 5 + floor(W / 0.4): one more slot each time net worth
 grows 2.5 times. Both releases and the cap ratchet — a released deed stays
 released and the cap is a high-water mark — so a shrinking economy never
-takes anything back.
+takes anything back. Only retiring a deed does (properties.is_released).
 """
 from __future__ import annotations
 

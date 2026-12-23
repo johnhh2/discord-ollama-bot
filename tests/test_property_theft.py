@@ -160,6 +160,17 @@ async def test_success_pays_the_take_and_damages_the_deed(db, monkeypatch, chase
     assert f"<@{OWNER}>" in ping.args[0] and isinstance(ping.kwargs["view"], RepairView)
 
 
+async def test_a_retired_deed_is_robbed_like_any_other(db, monkeypatch):
+    await _setup("coffee_cart")
+    take = pt.theft_take("coffee_cart", _state.property_owners["coffee_cart"])
+    _rolls(monkeypatch, 0.0, 0.99)
+
+    await _steal("coffee_cart", _ctx(content="!steal Coffee Cart"))
+
+    assert take > 0 and await get_balance(THIEF) == take
+    assert pt.is_damaged(_state.property_owners["coffee_cart"])
+
+
 async def test_a_second_success_the_same_day_is_refused(db, monkeypatch):
     await _setup()
     await _setup(LOW)

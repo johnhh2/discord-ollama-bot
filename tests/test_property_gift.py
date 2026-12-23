@@ -19,7 +19,7 @@ from src.economy import add_balance, gameplay_day, get_balance
 from src.features import set_feature
 from src.properties import (
     GAMBLE_NAME, PROPERTIES_BY_ID, PROPERTY_BASE_MAX_OWNED, PROPERTY_UPGRADES,
-    claimable_property_revenue, gift_start, property_daily_revenue,
+    claimable_property_revenue, gift_start, property_daily_revenue, property_value,
 )
 from tests.fakes.discord import FakeChannel, FakeGuild, FakeMember
 from tests.test_properties import GID, _ctx, _give_property, _named_deeds, _read_db_owner, _set_level
@@ -90,6 +90,18 @@ async def test_a_gift_moves_the_deed_with_its_upgrades_but_not_the_campaign(db):
     assert await _read_db_gamble(PID) is None
     assert ctx.sent_embeds[-1].title == "🎁 Property Gifted"
     assert GAMBLE_NAME.lower() in ctx.sent_embeds[-1].description
+
+
+async def test_a_retired_deed_is_given_like_any_other(db):
+    giver, bob = 9441, _member(9442)
+    await _give_property(giver, "coffee_cart")
+    _state.property_owners["coffee_cart"]["upgraded"] = True
+
+    await _gift(giver, bob, name="Coffee Cart")
+
+    row = _state.property_owners["coffee_cart"]
+    assert row["owner_id"] == bob.id and row["upgraded"] is True
+    assert property_value("coffee_cart", row) == 24_000 + 24_000
 
 
 async def test_damage_travels_with_a_gift(db):

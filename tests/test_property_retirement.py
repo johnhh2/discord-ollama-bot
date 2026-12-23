@@ -11,7 +11,7 @@ from src.economy import add_balance, get_balance
 from src.properties import (
     PROPERTIES, PROPERTIES_BY_ID, PROPERTY_RELEASE_ORDER, PROPERTY_SALE_FEE_PCT, TIER_ORIGINALS,
     bank_property_revenue, copy_id, daily_revenue, find_property, is_released, is_retired, owned_properties,
-    portfolio_value, property_daily_revenue, property_value, released_properties,
+    portfolio_value, property_daily_revenue, property_value, register_copy, released_properties,
 )
 from src.property_supply import RELEASE_THRESHOLDS, deeds_due, run_property_release
 from tests.test_properties import DAY, _ctx, _give_property, _read_db_owner, _set_level
@@ -164,6 +164,23 @@ async def test_selling_a_retired_deed_to_the_bank_pays_in_full_and_ends_it(db, m
     assert find_property("Coffee Cart") is None
 
 
+async def test_the_bank_never_sells_a_retired_deed_sold_back_during_a_purchase(db, monkeypatch):
+    _set_level(8, 50)
+    await add_balance(8, 100_000)
+    await _give_property(7, "coffee_cart")
+    _state.property_owners["coffee_cart"]["list_price"] = 20_000
+
+    async def _sold_back_meanwhile(uid):
+        _state.property_owners.pop("coffee_cart")
+    monkeypatch.setattr("src.cogs.assets_cog._ensure_user", _sold_back_meanwhile)
+
+    ctx = _ctx(8)
+    await AssetsCog.assets_buy.callback(AssetsCog(bot=None), ctx, name="Coffee Cart")
+    assert "coffee_cart" not in _state.property_owners
+    assert await get_balance(8) == 100_000
+    assert "No Longer Sold" in ctx.sent_embeds[-1].title
+
+
 async def test_selling_any_other_deed_to_the_bank_puts_it_back_on_the_shelf(db, monkeypatch):
     prompts = []
 
@@ -214,6 +231,15 @@ async def test_numbered_copies_never_bring_a_retired_deed_back():
         copies = {copy_id(tier, k).split("__")[0] for k in range(3 * len(originals))}
         assert copies == set(originals)
     assert "lemonade_stand" in TIER_ORIGINALS[1] and "aquarium" in TIER_ORIGINALS[3]
+
+
+async def test_a_copy_of_a_retired_deed_is_retired_with_it(db):
+    register_copy("coffee_cart__2")
+    _state.released_properties.add("coffee_cart__2")
+    assert find_property("Coffee Cart #2") is None
+    await _give_property(7, "coffee_cart__2")
+    assert find_property("Coffee Cart #2")["id"] == "coffee_cart__2"
+    assert property_value("coffee_cart__2") == 24_000
 
 
 # ── the deeds that took their place ──────────────────────────────────────────

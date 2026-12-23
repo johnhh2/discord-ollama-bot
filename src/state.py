@@ -67,7 +67,8 @@ user_artifact_acquired_at: dict = {}
 # property_owners table; loaded at boot. Catalog lives in src/properties.py.
 property_owners: dict = {}
 # Pool deeds the 5am release pass has admitted to the market (property_releases
-# table). Shipped deeds aren't listed; they are always released.
+# table). Shipped deeds aren't listed; they are released unless retired
+# (properties.is_released).
 released_properties: set = set()
 # Per-user all-time bot-chess stats — the chess-only ranks + first-defeat
 # bonuses: {uid_str: {"max_elo_defeated": int, "total_elo_defeated": int,
