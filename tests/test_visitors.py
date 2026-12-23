@@ -16,7 +16,7 @@ from src.cogs.economy_cog import EconomyCog
 from src.cogs.visitors_cog import VisitorsCog
 from src.config import DAILY_REWARD
 from src.economy import _ensure_user, get_balance, get_savings_value
-from src.events import _auto_daily, claim_daily
+from src.events import claim_daily, post_daily_claim
 from src.features import disabled_feature_for, set_feature
 from src.gambling.slots import SlotsCog
 from src.properties import PROPERTIES_BY_ID, gamble_outcome
@@ -197,12 +197,12 @@ async def test_claim_daily_rolls_from_the_wallet_after_the_reward(db, monkeypatc
     assert await claim_daily(member) is None                 # the day is claimed: no second roll
 
 
-async def test_the_auto_daily_posts_the_visitor_after_the_claim_and_only_once(db):
+async def test_a_posted_daily_claim_is_followed_by_the_visitor_only_once(db):
     member = await _player()
     _state.bot_settings[ge.EVENT_KEY] = "visitors"
     channel = _Channel()
 
-    await _auto_daily(member, channel)
+    await post_daily_claim(member, channel)
     assert [m.embed.title for m in channel.sent][0] == "🪙 Daily Reward"
     prompt = channel.sent[-1]
     scenario = visitors.SCENARIOS[visitors.pending(UID)["scenario"]]

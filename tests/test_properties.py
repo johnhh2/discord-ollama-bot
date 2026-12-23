@@ -244,8 +244,8 @@ async def test_bank_property_revenue_pays_and_stamps(db):
 
 # ── daily-claim integration ──────────────────────────────────────────────────
 
-async def test_auto_daily_includes_property_revenue(db):
-    from src.events import _auto_daily
+async def test_daily_claim_includes_property_revenue(db):
+    from src.events import post_daily_claim
     from tests.fakes.discord import FakeChannel
     uid = 9010
     await _give_property(uid, "car_wash")
@@ -256,7 +256,7 @@ async def test_auto_daily_includes_property_revenue(db):
 
     member = FakeMember(uid=uid)
     channel = FakeChannel()
-    total, prop_rev = await _auto_daily(member, channel)
+    total, prop_rev = await post_daily_claim(member, channel)
     assert prop_rev == rev
     assert total == DAILY_REWARD + rev
     assert await get_balance(uid) == DAILY_REWARD + rev

@@ -92,7 +92,6 @@ def _stub_external(monkeypatch):
     async def _none(*a, **kw):
         return None
     monkeypatch.setattr(_events, "_passive_ragebait", _none)
-    monkeypatch.setattr(_events, "_auto_daily", _none)
 
 
 # ── is_silenced semantics ─────────────────────────────────────────────────────

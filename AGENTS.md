@@ -191,7 +191,7 @@ Coverage: [tests/test_coin_events.py](tests/test_coin_events.py).
 - **Check `open_cards` and call `reveal_cards` with no await between.** It draws every card before its first await. Never un-draw one on a later failure, because `add_balance` has already credited the wallet in memory.
 - **One message per day,** each group of cards (base, artifact bonus) under its own heading. Posting again replaces it, so `day["message"]` is the only copy redrawn.
 - **One bet per stake.** Flip, slots and race appear only once every card is revealed, under the cards. `take_stake` runs before any await, and the custom_id carries the amount, so a changed stake redraws instead of betting. Both 🗓️ and `!scratches` claim the daily through `claim_daily`, which posts nothing: the reward joins the stake and shows at the top of the scratchoff message (`reward` in the record).
-- **`on_message` runs the auto-daily last for `!scratches`** (`is_scratch_command`), so the command claims first and a refused one still pays the reward. New aliases go in `SCRATCH_COMMANDS`.
+- **The daily is claimed only when asked for** (user, 2026-12-23): the 🗓️ click, `!scratches` and `!daily`. Nothing in `on_message` claims it, since a claim made by an unrelated command leaves the reward and rent out of the bet.
 - **The lottery ticket button** also waits for every card. It calls `purchase_daily_ticket`, which posts nothing: a purchase becomes the message's last line (`tickets` in the record) and a refusal is private. Only `!lottery` posts the result. With `!daily tickets` on (the default, `daily_ticket_everywhere`) it then buys the day's ticket in every other server the player shares with the bot (`purchase_daily_tickets_elsewhere`, each at full price), skipping where `refusal_for` would refuse.
 - **Messages are Components V2,** which can't hold embeds and whose text pings: pass `allowed_mentions` on every send and edit. Build a fresh view per edit, since reusing one can unregister its `DynamicItem`s.
 - **Every press goes through `_admit`** (silenced, owner, day, command gates, game channel), then re-checks state after its await. The saved message carries its own guild, since a day can move between servers.
@@ -199,14 +199,14 @@ Coverage: [tests/test_coin_events.py](tests/test_coin_events.py).
 - **⚙️ opens the player's settings** ([src/dailies_settings.py](src/dailies_settings.py)); a pick forwards to `!daily <setting> on|off`. A new one is a `Setting`.
 - **`cfg["dailies_emojis"]` is what the embed was seeded with.** When it differs from `_dailies_emojis`, a refresh updates today's embed in place, so kept results survive.
 
-Coverage: [tests/test_scratch_view.py](tests/test_scratch_view.py), `test_dailies.py`, `test_scratchoff_flow.py`.
+Coverage: [tests/test_scratch_view.py](tests/test_scratch_view.py), `test_dailies.py`, `test_scratchoff_flow.py`, and `test_no_message_claims_the_daily` in `test_message_effects.py`.
 
 ## Welcome gifts
 
 [src/welcome_gifts.py](src/welcome_gifts.py): coins offered with an Accept Gift button on a player's 🗓️ click, before the dailies run. `NEW` (`NEW_PLAYER_GIFT`) is for a player's first daily ever; `RETURNING` (`RETURNING_GIFT`) is for one whose last claim was `RETURNING_GIFT_DAYS`+ gameplay days ago.
 
 - **Owed per user, switched bot-wide.** Each `Gift` has a flag column on `economy_users` (balances are global) and one `global_admin` switch (`!settings new-player-gift`, `!settings returning-gift`), stored as `"on"`/`"off"` in `state.bot_settings`, missing means on.
-- **Every claim path calls `note_gifts` before stamping the claim** (`claim_daily`, `cmd_daily`), so a claim by the auto-daily or `!daily` leaves the gift waiting. A new claim path must too.
+- **Every claim path calls `note_gifts` before stamping the claim** (`claim_daily`, `cmd_daily`), so a claim by `!daily` or `!scratches` leaves the gift waiting. A new claim path must too.
 - **The last claim is the latest of `property_paid_at`, `last_daily` and `returning_gift_paid_at`** (either gift's payment time; none means new). `claim_daily` stamps `last_daily` only on a first claim, and the gift's own time covers the claim that follows it. Never stamp `property_paid_at` to end an absence, since it would void the missed-day rent bank.
 - **Accept Gift clears the flag before `add_balance`,** then calls `DailiesCog._run_dailies`, the same path the click takes. It is a `DynamicItem` registered in `DailiesCog.cog_load`, so it works across restarts.
 - **Dailies tests give their players an earlier claim** (`_claim_setup`), or every click would stop at the new player gift.
@@ -308,7 +308,7 @@ Coverage: [tests/test_global_events.py](tests/test_global_events.py).
 
 [src/visitors.py](src/visitors.py) brings a stranger, an auditor or a found briefcase (`SCENARIOS`) to one daily claim in `VISITOR_ODDS`, where `gambling` is on. The offer maths is the pure [src/stranger.py](src/stranger.py); the player's record is `economy_users.visitor`.
 
-- **Every claim path calls `roll` once, after the claim's coins and before its save, then `greet` after it posts** (`claim_daily`, `cmd_daily`, `_auto_daily`, the dailies click, `!scratches`). A new claim path must too. `greet` is safe to call on a repeat: the prompt's `message` is claimed before the send. Both do nothing where `gambling` is off, so a visitor waits for a claim in a server that allows it.
+- **Every claim path calls `roll` once, after the claim's coins and before its save, then `greet` after it posts** (`claim_daily`, `cmd_daily`, `post_daily_claim`, the dailies click, `!scratches`). A new claim path must too. `greet` is safe to call on a repeat: the prompt's `message` is claimed before the send. Both do nothing where `gambling` is off, so a visitor waits for a claim in a server that allows it.
 - **An offer's amounts, its damage target and its insurance tiers are fixed when it rolls; only the draw waits for the answer**, so nothing stored can spoil it. Losses are covered at the lower of the tier held then and now (`tier_cap`, `lower_insurance_tier`), so cover bought after seeing the visitor adds nothing.
 - **An answer takes the offer off the record before any await** and puts it back only if the price can't be charged. Never un-draw after that. A replacement prompt is posted before the old one is retired, since `_post_offer` claims `message` before its send.
 - **Every gamble needs its price and its worst loss still on hand** (`refusal`), and a loss follows coins between wallet and savings (`_take`), so handing coins away before the draw dodges nothing. The one gap: an auditor left waiting takes only what is there at the next claim.
@@ -420,7 +420,7 @@ Coverage: [tests/test_chess_lobby.py](tests/test_chess_lobby.py).
 `src/features.py` defines per-guild switches in `cfg["features"]`: `economy` (with `gambling`, `savings`, `assets`, `shop` → `artifacts`) and `ai`. A missing key means on. A child is on only while its parent is, but keeps its own value.
 
 - **The gate is global.** `_feature_gate` (`src/core.py`) calls `disabled_feature_for` for every command, naming the outermost switch. `COMMAND_FEATURES` uses the same prefix walk as perms; unmapped commands are always on. A new coin-spending or AI command needs an entry; a new feature needs a `Feature` in `FEATURES`.
-- **Off means unlisted too.** Menus check `feature_enabled` before listing a command, and every passive path gates itself (shop effects, auto-daily, @mention AI, alias listeners, the dailies embed, the lottery loop, level-up rewards). AI commands charge and refund nothing where the economy is off (`_cost_for`). The gate only sees commands, so new passive paths need their own check.
+- **Off means unlisted too.** Menus check `feature_enabled` before listing a command, and every passive path gates itself (shop effects, @mention AI, alias listeners, the dailies embed, the lottery loop, level-up rewards). AI commands charge and refund nothing where the economy is off (`_cost_for`). The gate only sees commands, so new passive paths need their own check.
 - **DMs are always on.**
 - **`FREE_WHEN_BARE`** commands (`!flip`) pass the gate when typed with no arguments, so their bare form must stake nothing; it hides the betting button and hint while the feature is off.
 - **Setup wizard** (`src/setup_wizard.py`): runs on guild join and via `!settings setup`. Any server or bot admin may answer (`can_configure`). Answers save as they land, and a timeout switches nothing off.
@@ -656,7 +656,7 @@ Coverage: [tests/test_discord_retry.py](tests/test_discord_retry.py).
 
 ## AI: DMs answer commands only; answers know the commands
 
-`_handle_ai_routing` (`src/events.py`) sends DMs straight to `process_commands`, so a non-command DM gets no reply and doesn't trigger the auto-daily. `/ask` is the DM path. In servers, an @mention at the start or a message in an AI thread triggers the AI.
+`_handle_ai_routing` (`src/events.py`) sends DMs straight to `process_commands`, so a non-command DM gets no reply. `/ask` is the DM path. In servers, an @mention at the start or a message in an AI thread triggers the AI.
 
 For `COMMAND_AWARE_KINDS` (@mention chat and `!ask`, not fiction threads), `respond` appends a **command reference** built live by `src/command_reference.py` for that guild. It is never stored, and it notes tiers, disabled features and locks. Bare aliases fold into their subcommand's line; hidden commands are omitted. `AICog` sets `COMMAND_REFERENCE_PROVIDER`.
 

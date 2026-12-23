@@ -329,7 +329,7 @@ class ScratchoffCog(commands.Cog):
         if await check_game_channel(ctx, "Gambling"):
             return
         from src.events import claim_daily  # at call time: events imports the cogs' dependencies
-        # Like the auto-daily this stands in for, not for other bots.
+        # No daily here for companion bots, as with XP; they can type !daily.
         claim = None if ctx.author.bot else await claim_daily(ctx.author, reserve_claim=True)
         await play_scratchoffs(ctx.bot, ctx.author, ctx.channel, ctx.guild, claim=claim)
         if not ctx.author.bot:

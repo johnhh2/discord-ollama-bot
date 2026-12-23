@@ -669,9 +669,6 @@ async def test_message_in_ai_thread_routes_to_respond_for_invited_user(monkeypat
     async def _no_xp(*a, **kw):
         return (0, False)
     monkeypatch.setattr(_events, "_grant_xp", _no_xp)
-    async def _no_daily(*a, **kw):
-        return None
-    monkeypatch.setattr(_events, "_auto_daily", _no_daily)
 
     msg = FakeMessage(content="hello AI", author=invited, message_id=100_000)
     msg.guild = guild
@@ -724,9 +721,6 @@ async def test_message_in_ai_thread_from_uninvited_user_does_not_route(monkeypat
     async def _no_xp(*a, **kw):
         return (0, False)
     monkeypatch.setattr(_events, "_grant_xp", _no_xp)
-    async def _no_daily(*a, **kw):
-        return None
-    monkeypatch.setattr(_events, "_auto_daily", _no_daily)
 
     msg = FakeMessage(content="butting in", author=intruder, message_id=100_001)
     msg.guild = guild
@@ -775,9 +769,6 @@ def _stub_routing_side_effects(monkeypatch, respond_calls):
     async def _no_xp(*a, **kw):
         return (0, False)
     monkeypatch.setattr(_events, "_grant_xp", _no_xp)
-    async def _no_daily(*a, **kw):
-        return None
-    monkeypatch.setattr(_events, "_auto_daily", _no_daily)
 
 
 async def test_mention_prefixed_command_dispatches_instead_of_llm(monkeypatch):

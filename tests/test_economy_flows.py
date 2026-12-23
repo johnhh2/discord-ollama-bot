@@ -528,9 +528,9 @@ async def test_daily_claim_reports_and_resets_insurance_paid(db):
     assert await _economy.get_balance(uid) == 5000 + DAILY_REWARD
 
 
-async def test_auto_daily_reports_and_resets_insurance_paid(db):
-    """The auto-claim message carries the same insurance-paid line."""
-    from src.events import _auto_daily
+async def test_posted_daily_claim_reports_and_resets_insurance_paid(db):
+    """The claim posted on its own carries the same insurance-paid line."""
+    from src.events import post_daily_claim
     from tests.fakes.discord import FakeChannel
 
     uid = 8109
@@ -539,7 +539,7 @@ async def test_auto_daily_reports_and_resets_insurance_paid(db):
     user["ins_paid_since_claim"] = 1000
 
     channel = FakeChannel()
-    claimed, prop_rev = await _auto_daily(FakeMember(uid=uid), channel)
+    claimed, prop_rev = await post_daily_claim(FakeMember(uid=uid), channel)
 
     assert claimed == DAILY_REWARD  # the info line never shrinks the stake
     assert user["ins_paid_since_claim"] == 0
@@ -547,11 +547,11 @@ async def test_auto_daily_reports_and_resets_insurance_paid(db):
     assert "Insurance paid since your last claim: **1,000 🪙**" in embed.description
 
 
-async def test_auto_daily_ignores_insurance_subscription(db):
-    """_auto_daily sizes the dailies flip/slots stake — an active
-    subscription no longer deducts from (or shows up in) the claim."""
+async def test_posted_daily_claim_ignores_insurance_subscription(db):
+    """The claim sizes the dailies flip/slots stake — an active
+    subscription doesn't deduct from (or show up in) it."""
     import time as _t
-    from src.events import _auto_daily
+    from src.events import post_daily_claim
     from tests.fakes.discord import FakeChannel
 
     uid = 8105
@@ -562,7 +562,7 @@ async def test_auto_daily_ignores_insurance_subscription(db):
 
     author = FakeMember(uid=uid)
     channel = FakeChannel()
-    claimed, prop_rev = await _auto_daily(author, channel)
+    claimed, prop_rev = await post_daily_claim(author, channel)
 
     assert claimed == DAILY_REWARD
     assert prop_rev == 0

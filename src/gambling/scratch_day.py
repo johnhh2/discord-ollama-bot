@@ -28,19 +28,11 @@ from src import state
 from src.artifacts import scratchoff_daily_cap
 from src.config import SCRATCH_SYMBOLS, SCRATCHOFF_MAX_DAILY, SCRATCHOFF_PAYOUTS
 
-# !scratches and its aliases. EventsCog.on_message holds the auto-daily back
-# for these, so the command can show the reward with its cards.
 SCRATCH_COMMANDS = ("scratches", "scratch", "scratchoff", "scratchoffs")
 
 BASE = "base"
 BONUS = "bonus"
 GROUPS = (BASE, BONUS)
-
-
-def is_scratch_command(content: str) -> bool:
-    """Whether `content` is typed as `!scratches`, in any spelling and case."""
-    words = content[1:].split(maxsplit=1) if content.startswith("!") else []
-    return bool(words) and words[0].lower() in SCRATCH_COMMANDS
 
 
 def scratchoff_attempts_remaining(user: dict, today: str, cap: int = SCRATCHOFF_MAX_DAILY) -> int:

@@ -64,8 +64,8 @@ class _Msg:
     """Minimal stand-in for discord.Message that on_message touches.
 
     on_message walks past the Tier A blocks (tax/curse/mock/ragebait) into
-    the auto-daily-reward branch which reads .mentions and other attrs;
-    we provide the bare minimum so that branch is a no-op.
+    AI routing, which reads .mentions and other attrs; we provide the bare
+    minimum so that branch only reaches process_commands.
     """
     def __init__(self, author, content, guild, channel):
         self.author = author
@@ -147,15 +147,13 @@ async def test_tax_deducts_per_message_and_credits_master(db, cog):
 
 async def test_tax_does_not_fire_on_command_messages(db, cog):
     """A taxed user's `!commands` are exempt (on_message skips content
-    starting with `!`). Auto-daily is pre-claimed so only the tax deduction
-    can move the balance."""
+    starting with `!`)."""
     payer = FakeMember(uid=1002)
     master = FakeMember(uid=2002)
     guild = FakeGuild(gid=42)
     channel = _Channel()
 
     await _economy.add_balance(payer.id, 5000)
-    _state.economy["users"][str(payer.id)]["daily_date"] = _economy._ct_today()
 
     _state.active_taxes[(42, payer.id)] = {
         "master": master.id, "type": "tax", "emoji": "💰",
@@ -436,3 +434,20 @@ async def test_ragebait_skips_when_target_is_insured(db, cog):
     rage = _state.active_ragebaits[(42, target.id)]
     assert rage["remaining"] == 3
     assert rage["history"] == []
+
+
+# ── The daily ─────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("content, in_guild", [("!balance", True), ("!scratches", True), ("!balance", False)])
+async def test_no_message_claims_the_daily(db, cog, content, in_guild):
+    """See AGENTS.md: Scratchoffs and the dailies bet."""
+    player = FakeMember(uid=1010)
+    channel = _Channel()
+    await _economy.add_balance(player.id, 5000)
+
+    await cog.on_message(_Msg(player, content, FakeGuild(gid=42) if in_guild else None, channel))
+
+    user = _state.economy["users"][str(player.id)]
+    assert user.get("daily_date") is None
+    assert user["balance"] == 5000
+    channel.send.assert_not_awaited()

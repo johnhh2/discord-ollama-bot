@@ -1,7 +1,7 @@
 """Tier B: events.on_message interceptors + handler-chain ordering.
 
 Companion to test_message_effects.py (which covers the side-effect chain:
-xp/ragebait/mock/tax/curse/auto_daily). This file covers the *interceptor*
+xp/ragebait/mock/tax/curse). This file covers the *interceptor*
 half of on_message — the three short-circuit handlers that consume the
 message and the dispatcher logic that runs them in order:
 
@@ -91,11 +91,6 @@ def _stub_external(monkeypatch):
     async def _no_xp(*a, **kw):
         return (0, False)
     monkeypatch.setattr(_events, "_grant_xp", _no_xp)
-
-    # Stub the auto-daily so it can't credit unexpected coins.
-    async def _no_daily(*a, **kw):
-        return None
-    monkeypatch.setattr(_events, "_auto_daily", _no_daily)
 
 
 # ── _handle_blackjack_input ───────────────────────────────────────────────────

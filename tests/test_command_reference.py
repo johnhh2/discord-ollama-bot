@@ -197,17 +197,3 @@ async def test_a_mention_in_a_server_is_still_answered(monkeypatch):
     await EventsCog._handle_ai_routing(cog, message)
     respond.assert_awaited_once()
     assert respond.await_args.args[2] == "hi"
-
-
-async def test_a_plain_dm_no_longer_triggers_the_auto_daily(monkeypatch):
-    auto_daily = AsyncMock(return_value=(0, 0))
-    monkeypatch.setattr("src.events._auto_daily", auto_daily)
-    cog = _events_cog()
-    plain = FakeMessage(content="hello", author=FakeMember(5), channel=_dm_channel())
-    plain.guild = None
-    await EventsCog._handle_auto_daily(cog, plain)
-    auto_daily.assert_not_awaited()
-    command = FakeMessage(content="!daily", author=FakeMember(5), channel=_dm_channel())
-    command.guild = None
-    await EventsCog._handle_auto_daily(cog, command)
-    auto_daily.assert_awaited_once()

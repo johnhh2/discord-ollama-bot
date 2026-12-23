@@ -1,9 +1,9 @@
-"""Tier G: small helpers + auto-daily reward guard.
+"""Tier G: small helpers + the daily claim's once-a-day guard.
 
 - resolve_role: parses <@&ID> mentions and falls back to name lookup.
 - format_uptime: time arithmetic against state.bot_start_time.
-- _auto_daily: once-per-day guard; awards DAILY_REWARD on first eligible
-  interaction, then becomes a no-op for the rest of today.
+- post_daily_claim: awards DAILY_REWARD on the day's first claim, then is a
+  no-op for the rest of today.
 """
 import time
 from unittest.mock import AsyncMock
@@ -13,7 +13,7 @@ import pytest
 import src.state as _state
 import src.economy as _economy
 from src.helpers import resolve_role, format_uptime
-from src.events import _auto_daily
+from src.events import post_daily_claim
 from src.config import DAILY_REWARD
 
 from tests.fakes.discord import FakeMember, FakeGuild, FakeRole
@@ -89,7 +89,7 @@ class TestFormatUptime:
         assert format_uptime() == "0d 0h 0m"
 
 
-# ── _auto_daily guard ─────────────────────────────────────────────────────────
+# ── post_daily_claim guard ────────────────────────────────────────────────────
 
 class _Channel:
     def __init__(self):
@@ -103,12 +103,12 @@ class _Msg:
 
 
 @pytest.mark.asyncio
-async def test_auto_daily_first_call_grants_daily_reward(db):
+async def test_daily_claim_first_call_grants_daily_reward(db):
     user = FakeMember(uid=5001)
     channel = _Channel()
     msg = _Msg(user, channel)
 
-    granted, prop_rev = await _auto_daily(msg.author, msg.channel)
+    granted, prop_rev = await post_daily_claim(msg.author, msg.channel)
 
     # The returned total is what the dailies reaction claim stakes on its
     # flip/slots gamble, so it must be the amount actually awarded; the
@@ -121,25 +121,25 @@ async def test_auto_daily_first_call_grants_daily_reward(db):
 
 
 @pytest.mark.asyncio
-async def test_auto_daily_second_call_same_day_is_noop(db):
+async def test_daily_claim_second_call_same_day_is_noop(db):
     user = FakeMember(uid=5002)
     channel = _Channel()
     msg = _Msg(user, channel)
 
-    granted, _ = await _auto_daily(msg.author, msg.channel)
+    granted, _ = await post_daily_claim(msg.author, msg.channel)
     bal_after_first = await _economy.get_balance(user.id)
     assert granted == DAILY_REWARD
     assert bal_after_first == DAILY_REWARD
 
     # Second call same day: no additional grant, and nothing to stake.
-    assert await _auto_daily(msg.author, msg.channel) == (0, 0)
+    assert await post_daily_claim(msg.author, msg.channel) == (0, 0)
     assert await _economy.get_balance(user.id) == bal_after_first
     # Only the first call sent a message.
     assert channel.send.await_count == 1
 
 
 @pytest.mark.asyncio
-async def test_auto_daily_after_day_rollover_grants_again(db):
+async def test_daily_claim_after_day_rollover_grants_again(db):
     user = FakeMember(uid=5003)
     channel = _Channel()
     msg = _Msg(user, channel)
@@ -148,20 +148,20 @@ async def test_auto_daily_after_day_rollover_grants_again(db):
     await _economy._ensure_user(user.id)
     _state.economy["users"][str(user.id)]["daily_date"] = "1999-01-01"
 
-    await _auto_daily(msg.author, msg.channel)
+    await post_daily_claim(msg.author, msg.channel)
     assert await _economy.get_balance(user.id) == DAILY_REWARD
     assert _state.economy["users"][str(user.id)]["daily_date"] == _economy._ct_today()
 
 
 @pytest.mark.asyncio
-async def test_auto_daily_first_ever_claim_sets_last_daily_timestamp(db):
-    """For brand-new users (last_daily == 0), _auto_daily records the
+async def test_daily_claim_first_ever_claim_sets_last_daily_timestamp(db):
+    """For brand-new users (last_daily == 0), the claim records the
     current time. Returning users keep their existing last_daily."""
     new_user = FakeMember(uid=5004)
     channel = _Channel()
 
     before = time.time()
-    await _auto_daily(new_user, channel)
+    await post_daily_claim(new_user, channel)
     after = time.time()
 
     rec = _state.economy["users"][str(new_user.id)]
@@ -169,7 +169,7 @@ async def test_auto_daily_first_ever_claim_sets_last_daily_timestamp(db):
 
 
 @pytest.mark.asyncio
-async def test_auto_daily_returning_user_does_not_overwrite_last_daily(db):
+async def test_daily_claim_returning_user_does_not_overwrite_last_daily(db):
     """Returning users keep their existing last_daily value (only the
     first-ever claim sets it)."""
     user = FakeMember(uid=5005)
@@ -180,6 +180,6 @@ async def test_auto_daily_returning_user_does_not_overwrite_last_daily(db):
     _state.economy["users"][str(user.id)]["daily_date"] = "1999-01-01"
     _state.economy["users"][str(user.id)]["last_daily"] = 123.0
 
-    await _auto_daily(user, channel)
+    await post_daily_claim(user, channel)
 
     assert _state.economy["users"][str(user.id)]["last_daily"] == 123.0

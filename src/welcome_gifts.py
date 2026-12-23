@@ -61,7 +61,7 @@ def note_gifts(uid: int) -> None:
     long absence.
 
     Claim paths call it synchronously before they stamp the claim, so the
-    gift survives being claimed by the auto-daily or `!daily` before the
+    gift survives being claimed by `!daily` or `!scratches` before the
     player ever clicks 🗓️.
     """
     from src.economy import gameplay_day

@@ -131,7 +131,7 @@ figure{margin:0}
   <div class="note"><h3>The one feature that stays off the money</h3><p><b>Idle RPG</b> has its own per-guild gold and never touches coins: the wallet is global, so paying gold out as coins would multiply across servers. Its only economy import is the gameplay-day clock. Counters, voice pings, Minecraft and status are likewise coin-free server tools.</p></div>
   <div class="note"><h3>Gates every feature passes through</h3><p><code>core</code> runs a bot-wide permission gate and level gate on every command, and <code>permissions.is_silenced</code> is the single blocklist check that reaction and message handlers must call themselves. That is why 26 nodes import <code>permissions</code>: it is a cross-cutting concern, not a feature dependency.</p></div>
   <div class="note"><h3>Background loops</h3><p>Eleven <code>tasks.loop</code> timers: the economy minute loop (insurance sweep), dailies refresh, lottery draw check, scratchoff cap reset, session renames, bounty expiry (2 min), leveling XP tick (5 min), graph snapshots (30 min), idle tick, Minecraft poll, status rotation.</p></div>
-  <div class="note"><h3>Message side-effect chain</h3><p><code>events.on_message</code> is the other entry point: XP grant, ragebait, mock, tax, curse, auto-daily, then blackjack / puzzle / hangman input, then AI routing. Bots are excluded from the side effects; reactions bypass it entirely, which is why reaction handlers carry their own blocklist checks.</p></div>
+  <div class="note"><h3>Message side-effect chain</h3><p><code>events.on_message</code> is the other entry point: XP grant, ragebait, mock, tax, curse, then blackjack / puzzle / hangman input, then AI routing. Bots are excluded from the side effects; reactions bypass it entirely, which is why reaction handlers carry their own blocklist checks.</p></div>
 </div>
 </div>
 
@@ -145,7 +145,7 @@ const G = {
 };
 const N = [
  {id:'core',g:'gateway',x:420,y:44,w:150,files:'src/core.py, bot.py',d:'Builds the Bot, loads the 29 extensions, runs the bot-wide command permission gate and level gate on every command, syncs the slash tree, and retries login.'},
- {id:'events',g:'gateway',x:600,y:44,w:150,files:'src/events.py',d:'The on_message chain (XP, ragebait, mock, tax, curse, auto-daily, blackjack / puzzle / hangman input, AI routing), on_command_error, on_guild_join and the audit log.'},
+ {id:'events',g:'gateway',x:600,y:44,w:150,files:'src/events.py',d:'The on_message chain (XP, ragebait, mock, tax, curse, blackjack / puzzle / hangman input, AI routing), on_command_error, on_guild_join and the audit log.'},
  {id:'permissions',g:'gateway',x:780,y:44,w:150,files:'src/permissions.py, src/command_perms.json',d:'Command tiers from command_perms.json, per-guild !setperm overrides, is_silenced (the single blocklist gate) and channel gates that threads inherit from their parent.'},
 
  {id:'economy_cog',g:'money',x:24,y:168,w:118,files:'src/cogs/economy_cog.py',cmds:'daily balance leaderboard crime steal mug bankheist jail jailbreak bail savings deposit withdraw pay event records economy admingive',d:'Wallet, savings, crime (with insurance refunds and jail), coin-drop events and the records board. Its minute loop runs the 5am insurance sweep.'},

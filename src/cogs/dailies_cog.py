@@ -38,7 +38,7 @@ from src.gambling.scratchoff import play_scratchoffs
 from src.dailies import DAILIES_KEEP_MIN, DAILIES_MESSAGE_TTL, keep_until_reset
 from src.dailies_settings import open_daily_settings
 from src.economy import _ensure_user
-from src.events import _auto_daily, claim_daily
+from src.events import claim_daily, post_daily_claim
 from src.permissions import is_silenced
 from src.streaks import bump_streak
 from src.reactions import seed_reactions
@@ -410,7 +410,7 @@ class DailiesCog(commands.Cog):
             await channel.send(embed=gift_embed(gift, member), view=gift_view(gift, member.id), silent=True)
             return
         if not feature_enabled(guild.id, "gambling"):
-            await _auto_daily(member, channel)
+            await post_daily_claim(member, channel)
             return
         # reserve_claim: auto-repair leaves the claimed coins for the bet.
         claim = await claim_daily(member, reserve_claim=True)

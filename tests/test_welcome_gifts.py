@@ -140,7 +140,7 @@ async def test_a_first_daily_offers_the_new_player_gift_once(db, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_first_auto_daily_keeps_the_new_player_gift_waiting(db, monkeypatch):
+async def test_a_first_claim_elsewhere_keeps_the_new_player_gift_waiting(db, monkeypatch):
     cog, guild, channel, member = await _setup(monkeypatch)
     _state.economy["users"]["1"].update(property_paid_at=0.0, last_daily=0.0)
 
@@ -168,10 +168,10 @@ async def test_each_gift_has_its_own_switch(db, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_an_earlier_auto_daily_keeps_the_gift_waiting(db, monkeypatch):
+async def test_an_earlier_claim_elsewhere_keeps_the_gift_waiting(db, monkeypatch):
     cog, guild, channel, member = await _setup(monkeypatch)
 
-    assert await claim_daily(member) is not None   # e.g. the auto-daily on a chat message
+    assert await claim_daily(member) is not None   # e.g. `!scratches` in another channel
     assert _state.economy["users"]["1"]["returning_gift"] is True
 
     await _click(cog, member)

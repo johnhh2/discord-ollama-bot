@@ -10,9 +10,9 @@ on restores exactly what the admin had picked.
 
 The gate is `_feature_gate` in src/core.py, which asks `disabled_feature_for`
 about every command; menus ask `feature_enabled` before listing one. Passive
-paths that never see a command (shop effects on messages, the auto-daily,
-@mention replies, the dailies buttons, the lottery loop) gate themselves the
-same way — see AGENTS.md: Feature toggles.
+paths that never see a command (shop effects on messages, @mention replies,
+the dailies buttons, the lottery loop) gate themselves the same way — see
+AGENTS.md: Feature toggles.
 """
 from __future__ import annotations
 

@@ -41,7 +41,6 @@ from src.config import (
     DAILY_REWARD,
 )
 from src import ragebait, state
-from src.gambling.scratch_day import is_scratch_command
 from src.games.blackjack import blackjack_hit, blackjack_stand, blackjack_double
 from src.games.hangman import _process_hangman_guess
 from src.leveling import grant_xp as _grant_xp
@@ -314,9 +313,10 @@ class DailyClaim(NamedTuple):
     embed: discord.Embed   # the same as a message of its own
 
 
-async def _auto_daily(author, channel) -> tuple[int, int]:
-    """`claim_daily`, announced in `channel`. Returns (total_awarded,
-    property_portion), (0, 0) when the daily was already claimed today."""
+async def post_daily_claim(author, channel) -> tuple[int, int]:
+    """`claim_daily`, announced in `channel`: the 🗓️ click where there are no
+    scratchoffs to show it on. Returns (total_awarded, property_portion),
+    (0, 0) when the daily was already claimed today."""
     from src import visitors
     claim = await claim_daily(author)
     if claim is None:
@@ -348,7 +348,7 @@ async def claim_daily(author, *, reserve_claim: bool = False) -> "DailyClaim | N
     stored = user_data.get("daily_date")
     if stored != today:
         logging.info(
-            "[auto_daily] uid=%s firing: stored=%r (type=%s) today=%r (type=%s)",
+            "[daily] uid=%s claiming: stored=%r (type=%s) today=%r (type=%s)",
             uid, stored, type(stored).__name__, today, type(today).__name__,
         )
     if stored == today:
@@ -720,48 +720,37 @@ class EventsCog(commands.Cog):
         # that can't notice or object. The interceptors and AI routing below
         # stay open to bots.
         #
-        # The shop effects and the auto-daily are feature-gated per guild
-        # (src/features.py): a bought mock must stop firing the moment the
-        # shop is switched off, not when its charges run out.
+        # The shop effects are feature-gated per guild (src/features.py): a
+        # bought mock must stop firing the moment the shop is switched off,
+        # not when its charges run out. Nothing here claims the daily (see
+        # AGENTS.md: Scratchoffs and the dailies bet).
         gid = message.guild.id if message.guild else None
         shop_on = feature_enabled(gid, "shop")
-        economy_on = feature_enabled(gid, "economy")
-        # !scratches claims the daily itself, to show it with the cards. The
-        # auto-daily then runs last, for when the command was refused.
-        daily_last = economy_on and not message.author.bot and is_scratch_command(message.content)
         for handler in () if message.author.bot else (
             self._handle_msg_xp,
             *((self._handle_ragebait, self._handle_mock, self._handle_tax, self._handle_curse) if shop_on else ()),
-            *((self._handle_auto_daily,) if economy_on and not daily_last else ()),
         ):
             try:
                 await handler(message)
             except Exception:
                 logging.exception("[on_message] %s failed", handler.__name__)
 
-        try:
-            # Interceptors — return True if they consumed the message and the rest
-            # of the chain (including AI routing) should be skipped. An interceptor
-            # exception counts as "not consumed" so the command chain still runs.
-            for interceptor in (
-                self._handle_blackjack_input,
-                self._handle_puzzle_answer,
-                self._handle_hangman_guess,
-            ):
-                try:
-                    if await interceptor(message):
-                        return
-                except Exception:
-                    logging.exception("[on_message] %s failed", interceptor.__name__)
+        # Interceptors — return True if they consumed the message and the rest
+        # of the chain (including AI routing) should be skipped. An interceptor
+        # exception counts as "not consumed" so the command chain still runs.
+        for interceptor in (
+            self._handle_blackjack_input,
+            self._handle_puzzle_answer,
+            self._handle_hangman_guess,
+        ):
+            try:
+                if await interceptor(message):
+                    return
+            except Exception:
+                logging.exception("[on_message] %s failed", interceptor.__name__)
 
-            # Final stage: AI routing. Always ends with self.bot.process_commands.
-            await self._handle_ai_routing(message)
-        finally:
-            if daily_last:
-                try:
-                    await self._handle_auto_daily(message)
-                except Exception:
-                    logging.exception("[on_message] late auto-daily failed")
+        # Final stage: AI routing. Always ends with self.bot.process_commands.
+        await self._handle_ai_routing(message)
 
     # ── Side-effect handlers ──────────────────────────────────────────────────
 
@@ -882,26 +871,6 @@ class EventsCog(commands.Cog):
             del state.active_curses[key]
         await save_curse(state.active_curses)
         await message.channel.send(curse_font(message.content))
-
-    async def _handle_auto_daily(self, message: discord.Message):
-        """Auto-claim daily reward on the first qualifying interaction each day."""
-        if message.author.bot:
-            # No free daily for companion bots (consistent with the XP
-            # exclusions); a bot user can still claim explicitly via !daily.
-            return
-        uid = message.author.id
-        if message.guild and message.channel.id in get_guild_cfg(message.guild.id).get("command_blacklist", []):
-            return
-        # A plain DM is no longer an AI chat (see _handle_ai_routing), so it
-        # is no longer an interaction either — a "!command" DM still is.
-        triggers = (
-            message.content.startswith("!")
-            or self.bot.user in message.mentions
-            or message.channel.id in state.active_hangman_games
-            or uid in state.active_blackjack_games
-        )
-        if triggers:
-            await _auto_daily(message.author, message.channel)
 
     # ── Interceptors (return True if message consumed) ────────────────────────
 

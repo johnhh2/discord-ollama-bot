@@ -318,15 +318,7 @@ async def test_reward_is_posted_alone_when_there_are_no_cards_to_show(table):
     assert not _cards_sent(table)
 
 
-# ── !scratches as the day's first command ────────────────────────────────────
-
-def test_scratch_command_is_recognised_as_typed():
-    from src.gambling.scratch_day import is_scratch_command
-    for text in ("!scratches", "!Scratch 3", "!SCRATCHOFFS", "!scratchoff\n2"):
-        assert is_scratch_command(text)
-    for text in ("scratch", "!", "! ", "", "!scratchoffrewards", "!daily scratch", "hi !scratch"):
-        assert not is_scratch_command(text)
-
+# ── typed !scratches ─────────────────────────────────────────────────────────
 
 async def _type(table, monkeypatch, text: str, *, author=None):
     """Send `text` through the real on_message, with process_commands running
@@ -365,22 +357,23 @@ async def test_first_scratches_of_the_day_shows_the_reward_and_bets_it(table, mo
     assert f"scratchbet:{UID}:{TODAY}:flip:{DAILY_REWARD + 500}" in button_ids(msg.view)
 
 
-async def test_scratches_after_another_command_keeps_the_separate_reward(table, monkeypatch):
+async def test_scratches_after_another_command_still_shows_the_reward_and_bets_it(table, monkeypatch):
+    table.user["daily_instant"] = True
     await _type(table, monkeypatch, "!balance")
-    reward, = table.channel.sent
-    assert reward.embed.title == "🪙 Daily Reward"
+    assert not table.channel.sent
+    assert table.user.get("daily_date") is None and table.user["balance"] == 0
 
     await _type(table, monkeypatch, "!scratches")
-    assert all("Daily Reward" not in layout_text(m.view) for m in _cards_sent(table))
-    assert table.user["balance"] == DAILY_REWARD
+    msg, = _cards_sent(table)
+    assert layout_text(msg.view).startswith("### 🪙 Daily Reward\n")
+    assert f"scratchbet:{UID}:{TODAY}:flip:{DAILY_REWARD + 500}" in button_ids(msg.view)
 
 
-async def test_refused_scratches_still_claims_the_daily(table, monkeypatch):
+async def test_refused_scratches_claims_nothing(table, monkeypatch):
     monkeypatch.setattr("src.gambling.scratchoff.check_game_channel", AsyncMock(return_value=True))
     await _type(table, monkeypatch, "!scratches")
-    reward, = table.channel.sent
-    assert reward.embed.title == "🪙 Daily Reward"
-    assert table.user["balance"] == DAILY_REWARD and not table.user.get("scratch_used")
+    assert not table.channel.sent
+    assert table.user.get("daily_date") is None and table.user["balance"] == 0
 
 
 async def test_two_quick_first_scratches_claim_and_pay_once(table, monkeypatch):
@@ -399,13 +392,6 @@ async def test_two_quick_first_scratches_claim_and_pay_once(table, monkeypatch):
     # Whichever ran first, the reward is on the cards.
     assert get_day(UID, TODAY)["reward"]
     assert "🪙 Daily Reward" not in [m.embed.title for m in table.channel.sent if m.embed is not None]
-
-
-async def test_failed_scratches_still_claims_the_daily(table, monkeypatch):
-    monkeypatch.setattr("src.gambling.scratchoff.check_game_channel", AsyncMock(side_effect=RuntimeError))
-    with pytest.raises(RuntimeError):
-        await _type(table, monkeypatch, "!scratches")
-    assert table.user["balance"] == DAILY_REWARD
 
 
 async def test_another_bots_scratches_claims_no_daily(table, monkeypatch):

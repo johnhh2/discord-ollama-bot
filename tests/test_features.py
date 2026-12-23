@@ -418,29 +418,26 @@ async def test_tips_skip_commands_the_server_switched_off(monkeypatch):
 
 # ── passive paths ────────────────────────────────────────────────────────────
 
-async def test_message_chain_skips_shop_effects_and_auto_daily_when_off():
+async def test_message_chain_skips_shop_effects_when_off():
     from src.events import EventsCog
     message = FakeMessage(content="hello", author=FakeMember(5))
     message.guild = SimpleNamespace(id=GID)
     cog = SimpleNamespace(
         bot=SimpleNamespace(user=FakeMember(999)),
         _handle_msg_xp=AsyncMock(), _handle_ragebait=AsyncMock(), _handle_mock=AsyncMock(),
-        _handle_tax=AsyncMock(), _handle_curse=AsyncMock(), _handle_auto_daily=AsyncMock(),
+        _handle_tax=AsyncMock(), _handle_curse=AsyncMock(),
         _handle_blackjack_input=AsyncMock(return_value=False), _handle_puzzle_answer=AsyncMock(return_value=False),
         _handle_hangman_guess=AsyncMock(return_value=False), _handle_ai_routing=AsyncMock(),
     )
     await EventsCog.on_message(cog, message)
     cog._handle_mock.assert_awaited_once()
-    cog._handle_auto_daily.assert_awaited_once()
 
     set_feature(GID, "shop", False)
-    set_feature(GID, "economy", False)
-    for handler in (cog._handle_mock, cog._handle_auto_daily, cog._handle_msg_xp):
+    for handler in (cog._handle_mock, cog._handle_msg_xp):
         handler.reset_mock()
     await EventsCog.on_message(cog, message)
     cog._handle_msg_xp.assert_awaited_once()
     cog._handle_mock.assert_not_awaited()
-    cog._handle_auto_daily.assert_not_awaited()
     cog._handle_ai_routing.assert_awaited()
 
 
