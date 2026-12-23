@@ -3,7 +3,8 @@
 Once per gameplay-day, at the first minute-loop tick after the 5am CT reset,
 `run_property_release` measures the economy and admits every pool deed whose
 threshold it has passed. Nothing refills: a sold deed stays sold, and no rule
-here looks at how many deeds of a tier are unsold.
+here looks at how many deeds of a tier are unsold. A retired pool deed
+(properties.is_retired) is never admitted.
 
 The measure is a development index D, three quarters ownership and one
 quarter wealth:
@@ -40,7 +41,7 @@ import time
 from src import state
 from src.properties import (
     PROPERTIES_BY_ID, PROPERTY_BASE_MAX_OWNED, PROPERTY_RELEASE_ORDER,
-    copy_id, is_released, max_owned, property_value, register_copy,
+    copy_id, is_released, is_retired, max_owned, property_value, register_copy,
 )
 
 OWNED_ANCHOR = 40
@@ -125,11 +126,12 @@ def development_index(owned: int, net_worth: float) -> float:
 
 
 def deeds_due(index: float) -> list[str]:
-    """Pool ids whose threshold the index has passed, released or not."""
+    """Pool ids whose threshold the index has passed, released or not. A
+    retired deed's threshold releases nothing, so its tier grows slower."""
     due = []
     for tier, ids in PROPERTY_RELEASE_ORDER.items():
         progress = index ** TIER_EXPONENTS[tier] if index > 0 else 0.0
-        due += [pid for pid, th in zip(ids, RELEASE_THRESHOLDS[tier]) if th <= progress]
+        due += [pid for pid, th in zip(ids, RELEASE_THRESHOLDS[tier]) if th <= progress and not is_retired(pid)]
         k = 0
         while copy_threshold(tier, k) <= progress:
             due.append(copy_id(tier, k))

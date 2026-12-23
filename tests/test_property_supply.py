@@ -21,6 +21,8 @@ from tests.test_properties import _ctx, _give_property, _set_level
 pytestmark = pytest.mark.asyncio
 
 SHIPPED_IDS = [p["id"] for p in PROPERTIES if not p.get("pool")]
+# What the bank sells on day one: retired deeds are in tests/test_property_retirement.py.
+SHELF_IDS = [p["id"] for p in PROPERTIES if not p.get("pool") and not p.get("retired")]
 
 
 def _day(monkeypatch, day: str):
@@ -38,9 +40,9 @@ async def _todays_economy():
 # ── the pool ─────────────────────────────────────────────────────────────────
 
 async def test_pool_deeds_are_hidden_until_released():
-    pool = [p for p in PROPERTIES if p.get("pool")]
-    assert len(pool) == 42 and len(SHIPPED_IDS) == 36
-    assert {p["id"] for p in released_properties()} == set(SHIPPED_IDS)
+    pool = [p for p in PROPERTIES if p.get("pool") and not p.get("retired")]
+    assert len(pool) == 36 and len(SHELF_IDS) == 36
+    assert {p["id"] for p in released_properties()} == set(SHELF_IDS)
     assert find_property("Moon Base") is None
     _state.released_properties.add("moon_base")
     assert find_property("Moon Base")["id"] == "moon_base"
@@ -259,7 +261,7 @@ async def test_the_reset_releases_copies_once_a_tier_is_exhausted(db, monkeypatc
     target = copy_threshold(1, 1)
     monkeypatch.setattr("src.property_supply.development_index", lambda owned, worth: target)
     new, _ = await run_property_release()
-    assert set(PROPERTY_RELEASE_ORDER[1]) <= set(new)
+    assert {pid for pid in PROPERTY_RELEASE_ORDER[1] if not PROPERTIES_BY_ID[pid].get("retired")} <= set(new)
     assert copy_id(1, 0) in new and copy_id(1, 1) in new and copy_id(1, 2) not in new
     assert find_property(PROPERTIES_BY_ID[copy_id(1, 0)]["name"])["id"] == copy_id(1, 0)
 

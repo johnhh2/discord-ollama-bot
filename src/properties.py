@@ -4,12 +4,17 @@ Every property is a UNIQUE, bot-wide deed: at most one owner across all
 servers, tracked in state.property_owners ({property_id: {owner_id,
 acquired_at, list_price, listed_at, upgraded, secured, gamble_pct, custom_name, and the
 theft damage fields of src/property_theft.py}}, source of truth:
-property_owners table). The catalog below holds the 36 shipped properties
-(10k to 2m) and a release pool of 42 more (marked "pool"), which reach the
+property_owners table). The catalog below holds the shipped properties
+(10k to 2m) and a release pool (marked "pool"), which reach the
 market one at a time at the 5am reset as the economy develops — see
 src/property_supply.py, followed by numbered copies (Lemonade Stand #2)
 once a tier's pool is out. An unreleased pool deed doesn't exist to
 players: every reader goes through is_released / released_properties.
+
+A "retired" deed is one the bank has stopped selling, which is how supply
+moves between tiers. Its catalog entry stays, so an owned one keeps its
+price, rent, upgrades and name and still sells, gifts and gets robbed like
+any other. Unowned, it doesn't exist to players, and a bank buyback ends it.
 
 Economics:
   - Revenue is 1.1% of purchase price per day, derived (never hand-typed):
@@ -71,17 +76,19 @@ PROPERTY_DAILY_REVENUE_PCT = f"{PROPERTY_DAILY_REVENUE_PERMILLE / 10:g}%"
 # tier    — display grouping, 1..5
 # level   — display level (per-guild, see level_unlocks) required to buy
 # cost    — bank price in coins; also drives daily revenue (see daily_revenue)
+# retired — the bank no longer sells it (see is_released). Never delete or
+#           re-price the entry: an owner's deed is worth what it says here.
 
 PROPERTIES: list[dict] = [
     # Tier 1
     {"id": "lemonade_stand",   "name": "Lemonade Stand",   "emoji": "🍋", "tier": 1, "level": 5,  "cost": 10_000},
     {"id": "hot_dog_cart",     "name": "Hot Dog Cart",     "emoji": "🌭", "tier": 1, "level": 5,  "cost": 12_000},
-    {"id": "newspaper_kiosk",  "name": "Newspaper Kiosk",  "emoji": "📰", "tier": 1, "level": 5,  "cost": 14_000},
-    {"id": "vending_route",    "name": "Vending Route",    "emoji": "🥤", "tier": 1, "level": 5,  "cost": 16_000},
+    {"id": "newspaper_kiosk",  "name": "Newspaper Kiosk",  "emoji": "📰", "tier": 1, "level": 5,  "cost": 14_000, "retired": True},
+    {"id": "vending_route",    "name": "Vending Route",    "emoji": "🥤", "tier": 1, "level": 5,  "cost": 16_000, "retired": True},
     {"id": "laundromat",       "name": "Laundromat",       "emoji": "🧺", "tier": 1, "level": 5,  "cost": 18_000},
     {"id": "car_wash",         "name": "Car Wash",         "emoji": "🚿", "tier": 1, "level": 5,  "cost": 20_000},
-    {"id": "barber_shop",      "name": "Barber Shop",      "emoji": "💈", "tier": 1, "level": 5,  "cost": 22_000},
-    {"id": "coffee_cart",      "name": "Coffee Cart",      "emoji": "☕", "tier": 1, "level": 5,  "cost": 24_000},
+    {"id": "barber_shop",      "name": "Barber Shop",      "emoji": "💈", "tier": 1, "level": 5,  "cost": 22_000, "retired": True},
+    {"id": "coffee_cart",      "name": "Coffee Cart",      "emoji": "☕", "tier": 1, "level": 5,  "cost": 24_000, "retired": True},
     {"id": "food_truck",       "name": "Food Truck",       "emoji": "🚚", "tier": 1, "level": 5,  "cost": 26_000},
     {"id": "nail_salon",       "name": "Nail Salon",       "emoji": "💅", "tier": 1, "level": 5,  "cost": 28_000},
     {"id": "bait_shop",        "name": "Bait Shop",        "emoji": "🎣", "tier": 1, "level": 5,  "cost": 30_000},
@@ -94,20 +101,26 @@ PROPERTIES: list[dict] = [
     {"id": "tattoo_parlor",    "name": "Tattoo Parlor",    "emoji": "🖋️", "tier": 2, "level": 10, "cost": 68_000},
     {"id": "bowling_alley",    "name": "Bowling Alley",    "emoji": "🎳", "tier": 2, "level": 10, "cost": 76_000},
     {"id": "gas_station",      "name": "Gas Station",      "emoji": "⛽", "tier": 2, "level": 10, "cost": 84_000},
-    {"id": "pawn_shop",        "name": "Pawn Shop",        "emoji": "💰", "tier": 2, "level": 10, "cost": 90_000},
-    {"id": "motel",            "name": "Motel",            "emoji": "🛏️", "tier": 2, "level": 10, "cost": 96_000},
+    {"id": "pawn_shop",        "name": "Pawn Shop",        "emoji": "💰", "tier": 2, "level": 10, "cost": 90_000, "retired": True},
+    {"id": "motel",            "name": "Motel",            "emoji": "🛏️", "tier": 2, "level": 10, "cost": 96_000, "retired": True},
     {"id": "auto_shop",        "name": "Auto Shop",        "emoji": "🔧", "tier": 2, "level": 10, "cost": 100_000},
     # Tier 3
     {"id": "movie_theater",    "name": "Movie Theater",    "emoji": "🎬", "tier": 3, "level": 15, "cost": 120_000},
+    {"id": "aquarium",         "name": "Aquarium",         "emoji": "🐠", "tier": 3, "level": 15, "cost": 135_000},
     {"id": "nightclub",        "name": "Nightclub",        "emoji": "🪩", "tier": 3, "level": 15, "cost": 140_000},
     {"id": "gym",              "name": "Gym",              "emoji": "🏋️", "tier": 3, "level": 15, "cost": 160_000},
+    {"id": "distillery",       "name": "Distillery",       "emoji": "🥃", "tier": 3, "level": 15, "cost": 180_000},
     {"id": "apartment_block",  "name": "Apartment Block",  "emoji": "🏢", "tier": 3, "level": 15, "cost": 190_000},
     {"id": "recording_studio", "name": "Recording Studio", "emoji": "🎙️", "tier": 3, "level": 15, "cost": 220_000},
+    {"id": "car_dealership",   "name": "Car Dealership",   "emoji": "🚗", "tier": 3, "level": 15, "cost": 230_000},
     {"id": "marina",           "name": "Marina",           "emoji": "⛵", "tier": 3, "level": 15, "cost": 260_000},
+    {"id": "museum",           "name": "Museum",           "emoji": "🏛️", "tier": 3, "level": 15, "cost": 290_000},
     {"id": "vineyard",         "name": "Vineyard",         "emoji": "🍇", "tier": 3, "level": 15, "cost": 300_000},
     # Tier 4
     {"id": "ski_lodge",        "name": "Ski Lodge",        "emoji": "🎿", "tier": 4, "level": 20, "cost": 400_000},
+    {"id": "shipyard",         "name": "Shipyard",         "emoji": "⚓", "tier": 4, "level": 20, "cost": 500_000},
     {"id": "shopping_mall",    "name": "Shopping Mall",    "emoji": "🛍️", "tier": 4, "level": 20, "cost": 600_000},
+    {"id": "gold_mine",        "name": "Gold Mine",        "emoji": "⛏️", "tier": 4, "level": 20, "cost": 750_000},
     {"id": "server_farm",      "name": "Server Farm",      "emoji": "🖥️", "tier": 4, "level": 20, "cost": 800_000},
     {"id": "private_island",   "name": "Private Island",   "emoji": "🏝️", "tier": 4, "level": 20, "cost": 1_000_000},
     # Tier 5
@@ -122,20 +135,20 @@ PROPERTIES: list[dict] = [
     {"id": "pretzel_stand",      "name": "Pretzel Stand",     "emoji": "🥨", "tier": 1, "level": 5, "cost": 13_000, "pool": True},
     {"id": "ice_cream_truck",    "name": "Ice Cream Truck",   "emoji": "🍦", "tier": 1, "level": 5, "cost": 15_000, "pool": True},
     {"id": "key_kiosk",          "name": "Key Kiosk",         "emoji": "🔑", "tier": 1, "level": 5, "cost": 17_000, "pool": True},
-    {"id": "thrift_shop",        "name": "Thrift Shop",       "emoji": "👕", "tier": 1, "level": 5, "cost": 19_000, "pool": True},
+    {"id": "thrift_shop",        "name": "Thrift Shop",       "emoji": "👕", "tier": 1, "level": 5, "cost": 19_000, "pool": True, "retired": True},
     {"id": "bike_repair",        "name": "Bike Repair",       "emoji": "🚲", "tier": 1, "level": 5, "cost": 21_000, "pool": True},
     {"id": "donut_shop",         "name": "Donut Shop",        "emoji": "🍩", "tier": 1, "level": 5, "cost": 23_000, "pool": True},
-    {"id": "pet_groomer",        "name": "Pet Groomer",       "emoji": "🐩", "tier": 1, "level": 5, "cost": 25_000, "pool": True},
-    {"id": "taco_stand",         "name": "Taco Stand",        "emoji": "🌮", "tier": 1, "level": 5, "cost": 27_000, "pool": True},
+    {"id": "pet_groomer",        "name": "Pet Groomer",       "emoji": "🐩", "tier": 1, "level": 5, "cost": 25_000, "pool": True, "retired": True},
+    {"id": "taco_stand",         "name": "Taco Stand",        "emoji": "🌮", "tier": 1, "level": 5, "cost": 27_000, "pool": True, "retired": True},
     {"id": "print_shop",         "name": "Print Shop",        "emoji": "🖨️", "tier": 1, "level": 5, "cost": 29_000, "pool": True},
     {"id": "record_store",       "name": "Record Store",      "emoji": "💿", "tier": 1, "level": 5, "cost": 31_000, "pool": True},
-    {"id": "bakery",             "name": "Bakery",            "emoji": "🥐", "tier": 1, "level": 5, "cost": 34_000, "pool": True},
+    {"id": "bakery",             "name": "Bakery",            "emoji": "🥐", "tier": 1, "level": 5, "cost": 34_000, "pool": True, "retired": True},
     # Tier 2 pool
     {"id": "diner",              "name": "Diner",             "emoji": "🍳", "tier": 2, "level": 10, "cost": 43_000, "pool": True},
-    {"id": "sushi_bar",          "name": "Sushi Bar",         "emoji": "🍣", "tier": 2, "level": 10, "cost": 49_000, "pool": True},
+    {"id": "sushi_bar",          "name": "Sushi Bar",         "emoji": "🍣", "tier": 2, "level": 10, "cost": 49_000, "pool": True, "retired": True},
     {"id": "bookstore",          "name": "Bookstore",         "emoji": "📚", "tier": 2, "level": 10, "cost": 56_000, "pool": True},
     {"id": "comic_shop",         "name": "Comic Shop",        "emoji": "🗯️", "tier": 2, "level": 10, "cost": 64_000, "pool": True},
-    {"id": "pool_hall",          "name": "Pool Hall",         "emoji": "🎱", "tier": 2, "level": 10, "cost": 72_000, "pool": True},
+    {"id": "pool_hall",          "name": "Pool Hall",         "emoji": "🎱", "tier": 2, "level": 10, "cost": 72_000, "pool": True, "retired": True},
     {"id": "mini_golf",          "name": "Mini Golf",         "emoji": "⛳", "tier": 2, "level": 10, "cost": 80_000, "pool": True},
     {"id": "brewery",            "name": "Brewery",           "emoji": "🍻", "tier": 2, "level": 10, "cost": 87_000, "pool": True},
     {"id": "hardware_store",     "name": "Hardware Store",    "emoji": "🔨", "tier": 2, "level": 10, "cost": 93_000, "pool": True},
@@ -214,6 +227,13 @@ PROPERTY_UPGRADES: dict[str, tuple[str, int, int]] = {
     "casino_resort": ("High-Roller Suite", 1_534_000, 68),
     "skyscraper": ("Observation Deck", 1_360_000, 60),
     "space_port": ("Orbital Hotel", 1_840_000, 55),
+    # Tier 3 and 4 additions — rolled in the same ranges (seed "discord-ollama-bot-property-rebalance-0100").
+    "aquarium": ("Shark Tunnel", 145_000, 56),
+    "distillery": ("Barrel-Aged Reserve", 208_000, 39),
+    "car_dealership": ("Luxury Showroom", 244_000, 40),
+    "museum": ("Travelling Exhibit", 237_000, 63),
+    "shipyard": ("Dry Dock", 618_000, 60),
+    "gold_mine": ("Deep Shaft", 757_000, 35),
     # Release pool — rolled the same way (seed "discord-ollama-bot-property-pool-0084").
     "shoe_shine_stand": ("Leather Care Kit", 13_000, 67),
     "pretzel_stand": ("Cheese Dip Bar", 12_000, 36),
@@ -303,6 +323,13 @@ PROPERTY_SECURITY_UPGRADES: dict[str, int] = {
     "satellite_network": 466_000,
     "megacity": 698_000,
     "moon_base": 843_000,
+    # Rolled with the revenue upgrades of the same six deeds, same seed.
+    "aquarium": 40_500,
+    "distillery": 42_000,
+    "car_dealership": 54_000,
+    "museum": 86_000,
+    "shipyard": 128_000,
+    "gold_mine": 192_000,
 }
 SECURITY_SUCCESS_MULT = 0.75
 SECURITY_UPGRADES_LIVE = True
@@ -401,6 +428,7 @@ def sale_row(row: dict) -> dict:
 # "discord-ollama-bot-property-release-0084"), rolled once and hardcoded so
 # players never see it change. New pool entries append to their tier's tuple
 # (and get a threshold in property_supply) — never reorder a shipped tuple.
+# A retired entry keeps its place and its threshold; the release pass skips it.
 PROPERTY_RELEASE_ORDER: dict[int, tuple[str, ...]] = {
     1: ("ice_cream_truck", "print_shop", "pretzel_stand", "bakery", "bike_repair", "thrift_shop",
         "record_store", "pet_groomer", "donut_shop", "shoe_shine_stand", "taco_stand", "key_kiosk"),
@@ -425,11 +453,15 @@ assert all(PROPERTIES_BY_ID[pid]["tier"] == t
 # every one a #3, and so on (property_supply.copy_threshold). A copy is its
 # own unique deed with the original's emoji, tier, level, price and upgrades.
 # Its id is "<original>__<n>"; it is registered into the catalog dicts when
-# released or loaded (register_copy), never listed here.
+# released or loaded (register_copy), never listed here. Retired deeds get no
+# copies, or a copy would put back the supply retiring took out.
 COPY_SEP = "__"
 TIER_ORIGINALS: dict[int, tuple[str, ...]] = {
-    t: tuple(p["id"] for p in PROPERTIES if p["tier"] == t) for t in PROPERTY_RELEASE_ORDER
+    t: tuple(p["id"] for p in PROPERTIES if p["tier"] == t and not p.get("retired"))
+    for t in PROPERTY_RELEASE_ORDER
 }
+
+assert all(TIER_ORIGINALS.values()), "every tier keeps at least one deed the bank still sells"
 
 
 def copy_id(tier: int, k: int) -> str:
@@ -456,14 +488,22 @@ def register_copy(pid: str) -> dict | None:
     return entry
 
 
+def is_retired(pid: str) -> bool:
+    """Whether the bank has stopped selling this deed."""
+    return bool(PROPERTIES_BY_ID.get(pid, {}).get("retired"))
+
+
 def is_released(pid: str) -> bool:
     """On the market or owned: shipped deeds always, pool deeds once the
     release pass admitted them. An owned row counts too, so a deed can't
-    vanish from its owner if the released set failed to load."""
+    vanish from its owner if the released set failed to load. A retired
+    deed exists only while someone owns it."""
     p = PROPERTIES_BY_ID.get(pid)
     if p is None:
         return False
-    return not p.get("pool") or pid in state.released_properties or pid in state.property_owners
+    if pid in state.property_owners:
+        return True
+    return not p.get("retired") and (not p.get("pool") or pid in state.released_properties)
 
 
 def released_properties() -> list[dict]:

@@ -28,7 +28,7 @@ from src.properties import (
     PROPERTY_UPGRADES, PROPERTY_SECURITY_UPGRADES, SECURITY_MIN_TIER, PROPERTY_BANK_BUYBACK_PCT,
     live_upgrade_types, upgrade_types_for, has_upgrade, can_buy_upgrade,
     GAMBLE_MIN_PCT, GAMBLE_MAX_PCT, GAMBLE_NAME, gamble_cost, gamble_outcome, roll_gamble, sale_row,
-    find_property, owned_properties, owned_property_count,
+    find_property, is_retired, owned_properties, owned_property_count,
     portfolio_value, portfolio_daily_revenue, accrual_cap,
     pending_property_revenue, property_value, property_daily_revenue,
     bank_buyback_offer, gift_start,
@@ -632,6 +632,10 @@ class AssetsCog(commands.Cog):
         offer = bank_buyback_offer(pid, row)
         gamble_note = (f"\n🎲 Your {GAMBLE_NAME.lower()} ({_pct(row['gamble_pct'])}) is lost when it sells."
                        if has_upgrade(row, "gamble") else "")
+        # A retired deed exists only while owned, so the bank can't resell it.
+        retired = is_retired(pid)
+        retired_note = ("\n🚫 The bank has stopped selling this property: sold back, it leaves the market for good."
+                        if retired else "")
         if int(price) <= value * PROPERTY_BANK_BUYBACK_PCT // 100:
             accepted = await confirm_prompt(
                 ctx,
@@ -640,7 +644,7 @@ class AssetsCog(commands.Cog):
                     f"You're listing {_fmt_prop(prop, row)} at **{price:,} 🪙** — at or below "
                     f"**{PROPERTY_BANK_BUYBACK_PCT}%** of its **{value:,} 🪙** value.\n"
                     f"The bank offers **{offer:,} 🪙** ({PROPERTY_BANK_BUYBACK_PCT}% of value) "
-                    f"to buy it back instantly, no market fee.{gamble_note}\n\n"
+                    f"to buy it back instantly, no market fee.{gamble_note}{retired_note}\n\n"
                     "**Confirm** to sell to the bank now • **Cancel** to list on the market instead."
                 ),
                 payer=ctx.author,
@@ -659,10 +663,11 @@ class AssetsCog(commands.Cog):
                 except Exception:
                     state.property_owners[pid] = row     # roll back on failure
                     raise
+                after = ("The bank has stopped selling it, so it's off the market for good." if retired
+                         else "It's back on the open market (`!assets browse`).")
                 await ctx.send(embed=emb(
                     "🏦 Sold to the Bank",
-                    f"The bank bought {_fmt_prop(prop, row)} for **{offer:,} 🪙**. "
-                    "It's back on the open market (`!assets browse`).",
+                    f"The bank bought {_fmt_prop(prop, row)} for **{offer:,} 🪙**. {after}",
                     C_GREEN,
                 ))
                 return

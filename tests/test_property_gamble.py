@@ -299,7 +299,9 @@ async def test_a_listing_shows_revenue_without_the_roll(db):
     rolled = property_daily_revenue(PID, row, current=True)
     assert rolled != plain
     assert f"{plain:,}/day" in detail and f"{rolled:,}/day" not in detail
-    assert f"{plain:,} 🪙/day" in browse and f"{rolled:,} 🪙/day" not in browse
+    # Its own line: another deed's rent can equal the rolled figure.
+    listing = next(line for line in browse.splitlines() if PROPERTIES_BY_ID[PID]["name"] in line)
+    assert f"{plain:,} 🪙/day" in listing and f"{rolled:,} 🪙/day" not in listing
 
 
 async def test_a_market_sale_clears_the_roll(db):
