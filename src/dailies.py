@@ -37,16 +37,18 @@ async def keep_in_dailies_channel(guild, channel, message, delta: int) -> None:
     await keep_message_in_dailies_channel(guild, channel, message)
 
 
+def is_dailies_channel(guild, channel) -> bool:
+    cfg = state.guild_settings.get(str(guild.id)) if guild is not None else None
+    return bool(cfg) and channel.id == cfg.get("dailies_channel")
+
+
 async def keep_message_in_dailies_channel(guild, channel, message) -> None:
     """Keep `message` until the reset, whatever it is — a `!event` drop
     posted in the dailies channel must stay claimable all day. No-op unless
     `channel` is `guild`'s dailies channel."""
-    if guild is None or message is None:
+    if message is None or not is_dailies_channel(guild, channel):
         return
-    cfg = state.guild_settings.get(str(guild.id))
-    if not cfg or channel.id != cfg.get("dailies_channel"):
-        return
-    keep_until_reset(cfg, message.id)
+    keep_until_reset(state.guild_settings[str(guild.id)], message.id)
     await save_guild_settings()
 
 

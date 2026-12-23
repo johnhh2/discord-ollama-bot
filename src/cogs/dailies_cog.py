@@ -415,7 +415,8 @@ class DailiesCog(commands.Cog):
         # reserve_claim: auto-repair leaves the claimed coins for the bet.
         claim = await claim_daily(member, reserve_claim=True)
         await play_scratchoffs(self.bot, member, channel, guild, claim=claim)
-        await visitors.greet(member, channel, guild)
+        # The one place a visitor comes from (AGENTS.md: Daily visitors).
+        await visitors.dailies_click(member, channel, guild)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):

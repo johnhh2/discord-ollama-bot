@@ -15,7 +15,7 @@ class VisitorsCog(commands.Cog):
         self.bot.add_dynamic_items(visitors.VisitorButton)
 
     @commands.command(name="visitor", aliases=["visitors", "stranger"],
-                      help="Show the visitor your daily brought, or answer them",
+                      help="Show the visitor your dailies click brought, or answer them",
                       usage="[answer]")
     async def cmd_visitor(self, ctx: commands.Context, choice: str = None):
         await _ensure_user(ctx.author.id)

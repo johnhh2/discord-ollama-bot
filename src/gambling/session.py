@@ -62,7 +62,7 @@ log = logging.getLogger(__name__)
 # these through ctx.command.qualified_name, so `!bj` and `!scratch` pass.
 GAMBLING_THREAD_COMMANDS: frozenset[str] = frozenset({
     "slots", "flip", "scratches", "blackjack", "race", "stop",
-    "visitor",  # `!scratches` claims the daily here, so its visitor is answered here
+    "visitor",  # none arrives here, but one waiting from the dailies channel can be answered
 })
 
 # The thread's first message lists these, in this order.
@@ -70,7 +70,7 @@ GAMBLING_THREAD_COMMAND_LINES: tuple[str, ...] = (
     "`!slots <amount>` — 3-reel slot machine with progressive jackpot",
     "`!flip <amount>` — 50/50 coinflip",
     "`!scratches` — all of your daily scratchoffs",
-    "`!visitor` — answer the visitor your daily brought",
+    "`!visitor` — answer a visitor waiting for you",
     "`!blackjack <amount>` — Hit / Stand / Double Down",
     "`!race @user [@user …] [amount]` — race against others",
     "`!stop` — close the thread (owner or admin)",

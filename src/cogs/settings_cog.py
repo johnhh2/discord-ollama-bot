@@ -448,8 +448,8 @@ class SettingsCog(commands.Cog):
         from src import visitors
         title = "🚪 Daily Visitors"
         usage = f"`!{ctx.command.qualified_name} on|off`"
-        what = (f"About one daily claim in {visitors.VISITOR_ODDS} brings a visitor with a gamble and a safe "
-                "choice, where gambling is on. Applies in every server.")
+        what = (f"About one day in {visitors.VISITOR_ODDS}, a player's first 🗓️ click in a dailies channel brings "
+                "a visitor with a gamble and a safe choice, where gambling is on. Applies in every server.")
         if choice is None:
             choice = await self._on_off_choice(ctx, title=title, what=what, current=visitors.enabled(), usage=usage)
             if choice is None:

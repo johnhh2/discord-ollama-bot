@@ -1,5 +1,5 @@
-"""Daily visitors (src/visitors.py): the roll on a daily claim, the prompt and
-its two buttons, every outcome, and `!rig visitor`."""
+"""Daily visitors (src/visitors.py): the roll on a dailies click, the prompt
+and its two buttons, every outcome, and `!rig visitor`."""
 import asyncio
 import datetime
 import random
@@ -92,6 +92,19 @@ def _ctx(member, channel=None):
     return FakeCtx(author=member, guild=guild, channel=channel or _Channel(guild=guild))
 
 
+def _dailies(channel, gid: int = GID):
+    """Make `channel` the guild's dailies channel, where a 🗓️ click lands."""
+    _state.guild_settings.setdefault(str(gid), {})["dailies_channel"] = channel.id
+    return FakeGuild(gid=gid)
+
+
+async def _click(member, rng=None, channel=None):
+    """The visitors' part of a 🗓️ click in the guild's dailies channel."""
+    channel = channel or _Channel()
+    await visitors.dailies_click(member, channel, _dailies(channel), rng or _Rng())
+    return channel
+
+
 def _force(monkeypatch, kind: str):
     monkeypatch.setattr("src.stranger.draw", lambda offer, rng=None: next(r for r in offer.rows if r.kind == kind))
 
@@ -112,26 +125,47 @@ def _text(ctx) -> str:
 
 # ── the roll ─────────────────────────────────────────────────────────────────
 
-async def test_one_claim_in_visitor_odds_brings_a_visitor(db):
+async def test_one_roll_in_visitor_odds_brings_a_visitor(db):
     await _player()
+    await _player(uid=UID + 1)
     assert visitors.roll(UID, GID, _Rng(1 / visitors.VISITOR_ODDS)) is None
-    offer = visitors.roll(UID, GID, _Rng(1 / visitors.VISITOR_ODDS - 0.001))
+    offer = visitors.roll(UID + 1, GID, _Rng(1 / visitors.VISITOR_ODDS - 0.001))
     assert offer["scenario"] == "auditor"                    # first in sorted order
-    assert visitors.pending(UID) is offer
+    assert visitors.pending(UID + 1) is offer
+
+
+async def test_a_player_gets_one_roll_a_gameplay_day(db):
+    await _player()
+    assert visitors.roll(UID, GID, _Rng(0.99)) is None       # nobody came, and the day's roll is spent
+    assert visitors.roll(UID, GID, _Rng()) is None
+    _state.bot_settings[ge.EVENT_KEY] = "visitors"
+    assert visitors.roll(UID, GID, _Rng()) is None           # Visitor Day gives no second one
+    rec = visitors.record(UID)
+    rec["rolled"] = (datetime.date.fromisoformat(rec["rolled"]) - datetime.timedelta(days=1)).isoformat()
+    assert visitors.roll(UID, GID, _Rng()) is not None
+
+
+async def test_a_roll_never_replaces_a_visitor_still_waiting(db):
+    await _player()
+    waiting = _give_offer("auditor")                         # sent by `!rig visitor … now` before the day's click
+    _state.bot_settings[ge.EVENT_KEY] = "visitors"
+    assert visitors.roll(UID, GID, _Rng()) is None
+    assert visitors.pending(UID) is waiting and "rolled" not in visitors.record(UID)
 
 
 async def test_no_visitor_while_switched_off_or_where_gambling_is_off(db):
     await _player()
-    _state.bot_settings[visitors.SETTING] = "off"
-    assert visitors.roll(UID, GID, _Rng()) is None
-    _state.bot_settings[visitors.SETTING] = "on"
     set_feature(GID, "gambling", False)
     assert visitors.roll(UID, GID, _Rng()) is None
-    assert visitors.pending(UID) is None
+    assert "rolled" not in visitors.record(UID)              # that roll waits for a server that allows it
     assert disabled_feature_for("visitor", GID).key == "gambling"
+    set_feature(GID, "gambling", True)
+    _state.bot_settings[visitors.SETTING] = "off"
+    assert visitors.roll(UID, GID, _Rng()) is None
+    assert visitors.pending(UID) is None
 
 
-async def test_visitor_day_brings_one_to_every_claim(db):
+async def test_visitor_day_makes_the_roll_certain(db):
     await _player()
     _state.bot_settings[ge.EVENT_KEY] = "visitors"
     assert visitors.roll(UID, GID, _Rng(0.99)) is not None
@@ -178,83 +212,127 @@ async def test_property_rows_are_left_out_where_assets_is_off(db):
     assert offer["pid"] is None and _row(offer, "damage") is None and _row(offer, "campaign") is None
 
 
-# ── claim paths ──────────────────────────────────────────────────────────────
+# ── only the dailies click ───────────────────────────────────────────────────
 
-async def test_claim_daily_rolls_from_the_wallet_after_the_reward(db, monkeypatch):
-    member = await _player(wallet=40_000)
-    _state.bot_settings[ge.EVENT_KEY] = "visitors"
-    seen = {}
-    real = visitors.build_offer
-
-    def _build(uid, key, guild_id=None, rng=None):
-        seen["wallet"] = _state.economy["users"][str(uid)]["balance"]
-        return real(uid, key, guild_id, rng)
-    monkeypatch.setattr(visitors, "build_offer", _build)
-
+async def _claim_daily(member, ctx):
     assert await claim_daily(member) is not None
-    assert seen["wallet"] == 40_000 + DAILY_REWARD
-    assert visitors.pending(UID) is not None
-    assert await claim_daily(member) is None                 # the day is claimed: no second roll
 
 
-async def test_a_posted_daily_claim_is_followed_by_the_visitor_only_once(db):
-    member = await _player()
-    _state.bot_settings[ge.EVENT_KEY] = "visitors"
-    channel = _Channel()
-
-    await post_daily_claim(member, channel)
-    assert [m.embed.title for m in channel.sent][0] == "🪙 Daily Reward"
-    prompt = channel.sent[-1]
-    scenario = visitors.SCENARIOS[visitors.pending(UID)["scenario"]]
-    assert prompt.embed.title == f"{scenario.emoji} {scenario.name}"
-    assert [b.item.label for b in prompt.view.children] == [scenario.labels[c] for c in visitors._order(scenario)]
-    assert visitors.pending(UID)["message"] == [None, channel.id, prompt.id]
-
-    await visitors.greet(member, channel, None)
-    assert len(channel.sent) == 2
+async def _post_daily_claim(member, ctx):
+    await post_daily_claim(member, ctx.channel)
 
 
-async def test_typed_daily_posts_the_visitor(db):
-    member = await _player()
-    _state.bot_settings[ge.EVENT_KEY] = "visitors"
-    ctx = _ctx(member)
+async def _typed_daily(member, ctx):
     cog = EconomyCog(bot=None)
     await cog.cmd_daily.callback(cog, ctx)
-    assert ctx.sent_embeds[-1].title == "🪙 Daily Reward"
-    assert ctx.channel.sent[-1].view is not None and visitors.pending(UID)["message"][2] == ctx.channel.sent[-1].id
 
 
-async def test_the_dailies_click_posts_the_visitor_and_keeps_it_from_the_sweep(db, monkeypatch):
+async def _typed_scratches(member, ctx):
+    from src.gambling.scratchoff import ScratchoffCog
+    ctx.bot = None
+    await ScratchoffCog.cmd_scratches.callback(None, ctx)
+
+
+@pytest.mark.parametrize("claim", [_claim_daily, _post_daily_claim, _typed_daily, _typed_scratches])
+async def test_claiming_the_daily_brings_no_visitor_even_in_the_dailies_channel(db, monkeypatch, claim):
+    member = await _player()
+    _state.bot_settings[ge.EVENT_KEY] = "visitors"           # a roll would be certain
+    ctx = _ctx(member)
+    _dailies(ctx.channel)
+    monkeypatch.setattr("src.gambling.scratchoff.play_scratchoffs", AsyncMock())
+
+    await claim(member, ctx)
+
+    assert await get_balance(UID) == 40_000 + DAILY_REWARD   # the daily was claimed
+    assert visitors.pending(UID) is None and "rolled" not in visitors.record(UID)
+    assert all(m.view is None for m in ctx.channel.sent)
+
+    await visitors.dailies_click(member, ctx.channel, ctx.guild)   # the day's roll is still there for the click
+    assert visitors.pending(UID)["message"][2] == ctx.channel.sent[-1].id
+
+
+async def test_the_dailies_click_rolls_after_its_claim_and_keeps_the_visitor_from_the_sweep(db, monkeypatch):
     from tests.test_dailies import _claim_setup, _make_cog, _payload
     bot, guild, channel, member = await _claim_setup(monkeypatch)
     _state.bot_settings[ge.EVENT_KEY] = "visitors"
     _state.economy["users"]["1"]["balance"] = 50_000
+    seen = {}
+    real = visitors.build_offer
+
+    def _build(uid, key, guild_id=None, rng=None):
+        seen.setdefault("wallet", _state.economy["users"][str(uid)]["balance"])
+        return real(uid, key, guild_id, rng)
+    monkeypatch.setattr(visitors, "build_offer", _build)
     cog = _make_cog(bot)
 
     await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
 
+    assert seen["wallet"] >= 50_000 + DAILY_REWARD
     offer = visitors.pending(1)
-    prompt = next(m for m in channel.sent if m.id == offer["message"][2])
-    assert prompt is channel.sent[-1]                        # after the scratchoffs
+    scenario = visitors.SCENARIOS[offer["scenario"]]
+    title = f"{scenario.emoji} {scenario.name}"
+    prompt = channel.sent[-1]                                # after the scratchoffs
+    assert prompt.embed.title == title and offer["message"] == [42, channel.id, prompt.id]
+    assert [b.item.label for b in prompt.view.children] == [scenario.labels[c] for c in visitors._order(scenario)]
     assert prompt.id in _state.guild_settings["42"]["dailies_keep_ids"]
 
+    await cog.on_raw_reaction_add(_payload(message_id=777, member=member))
+    assert visitors.pending(1) is offer
+    assert [m.embed.title for m in channel.sent if m.embed is not None].count(title) == 1
 
-async def test_scratches_posts_the_visitor_after_the_cards(db, monkeypatch):
-    from src.gambling.scratchoff import ScratchoffCog
+
+async def test_a_click_spends_the_days_roll_whether_or_not_a_visitor_comes(db):
+    from src.db import with_cursor
+    member = await _player()
+    channel = await _click(member, _Rng(0.99))
+    assert channel.sent == [] and visitors.pending(UID) is None
+    async with with_cursor() as cur:
+        await cur.execute("SELECT visitor FROM economy_users WHERE user_id=%s", (UID,))
+        assert visitors.record(UID)["rolled"] in (await cur.fetchone())[0]
+
+    _state.bot_settings[ge.EVENT_KEY] = "visitors"
+    await _click(member, channel=channel)
+    assert channel.sent == [] and visitors.pending(UID) is None
+
+
+async def test_a_click_outside_the_dailies_channel_brings_nothing(db):
     member = await _player()
     _state.bot_settings[ge.EVENT_KEY] = "visitors"
-    ctx = _ctx(member)
-    ctx.bot = None
-    posted_before_cards = []
+    guild = _dailies(_Channel(cid=601))
+    channel = _Channel()
 
-    async def _play(bot, author, channel, guild, claim=None):
-        posted_before_cards.append(len(channel.sent))
-    monkeypatch.setattr("src.gambling.scratchoff.play_scratchoffs", _play)
+    await visitors.dailies_click(member, channel, guild)
 
-    await ScratchoffCog.cmd_scratches.callback(None, ctx)
+    assert channel.sent == [] and visitors.pending(UID) is None and "rolled" not in visitors.record(UID)
 
-    assert posted_before_cards == [0]
-    assert visitors.pending(UID)["message"][2] == ctx.channel.sent[-1].id
+
+class _CountingRng(_Rng):
+    rolls = 0
+
+    def random(self):
+        self.rolls += 1
+        return self.value
+
+
+@pytest.mark.parametrize("value, prompts", [(0.99, 0), (0.0, 1)])
+async def test_two_clicks_at_once_roll_once(db, monkeypatch, value, prompts):
+    import src.persistence as _persistence
+    member = await _player()
+    channel = _Channel()
+    guild = _dailies(channel)
+    _slow(channel)
+    real_save = _persistence.save_economy
+
+    async def _yielding_save(*args, **kwargs):
+        await asyncio.sleep(0)
+        return await real_save(*args, **kwargs)
+    monkeypatch.setattr(_persistence, "save_economy", _yielding_save)
+    rng = _CountingRng(value)
+
+    await asyncio.gather(visitors.dailies_click(member, channel, guild, rng),
+                         visitors.dailies_click(member, channel, guild, rng))
+
+    assert rng.rolls == 1 and len(channel.sent) == prompts
 
 
 async def test_two_greets_at_once_post_one_prompt(db):
@@ -406,7 +484,7 @@ async def test_a_prompt_posted_while_its_offer_is_answered_loses_its_buttons(db)
     assert ctx.channel.sent[-1].edit.await_args.kwargs == {"view": None}
 
 
-async def test_rig_now_and_a_claims_greet_at_once_post_one_prompt(db):
+async def test_rig_now_and_a_clicks_greet_at_once_post_one_prompt(db):
     member = await _player()
     _give_offer("auditor")
     ctx = _ctx(member)
@@ -751,38 +829,42 @@ async def test_a_stranger_left_unanswered_is_gone_the_next_day(db):
     assert visitors.pending(UID) is None and "ignored" not in visitors.record(UID)
 
 
-async def test_an_auditor_left_waiting_counts_as_a_refusal_at_the_next_claim(db, monkeypatch):
+async def test_an_auditor_left_waiting_counts_as_a_refusal_at_the_next_dailies_click(db, monkeypatch):
     member = await _player()
     offer = _give_offer("auditor")
     _age()
     _force(monkeypatch, "wallet_theft")
-    channel = _Channel()
+    ctx = _ctx(member)
+    cog = EconomyCog(bot=None)
+    await cog.cmd_daily.callback(cog, ctx)                   # a typed claim settles nothing
+    assert ctx.channel.sent == [] and await get_balance(UID) == 40_000 + DAILY_REWARD
 
-    await visitors.greet(member, channel, None)
+    channel = await _click(member, _Rng(0.99))
 
     loss = _row(offer, "wallet_theft").loss
-    assert await get_balance(UID) == 40_000 - loss
+    assert await get_balance(UID) == 40_000 + DAILY_REWARD - loss
     assert "took it as a refusal" in channel.sent[-1].embed.description
-    await visitors.greet(member, channel, None)              # settled once
-    assert await get_balance(UID) == 40_000 - loss and len(channel.sent) == 1
+    assert _state.guild_settings[str(GID)]["dailies_keep_ids"] == [channel.sent[-1].id]
+    await _click(member, channel=channel)                    # settled once
+    assert await get_balance(UID) == 40_000 + DAILY_REWARD - loss and len(channel.sent) == 1
 
 
-async def test_a_claim_where_gambling_is_off_neither_settles_nor_posts_a_visitor(db, monkeypatch):
+async def test_a_click_where_gambling_is_off_neither_rolls_settles_nor_posts(db, monkeypatch):
     member = await _player()
     _give_offer("auditor")
     _age()
     assert visitors.pending(UID) is None                     # yesterday's auditor now waits in `ignored`
-    today = _give_offer("briefcase")
     _force(monkeypatch, "wallet_theft")
-    elsewhere = FakeGuild(gid=77)
+    _state.bot_settings[ge.EVENT_KEY] = "visitors"
+    channel = _Channel()
+    elsewhere = _dailies(channel, 77)
     set_feature(77, "gambling", False)
-    channel = _Channel(guild=elsewhere)
 
-    await visitors.greet(member, channel, elsewhere)
+    await visitors.dailies_click(member, channel, elsewhere)
     assert channel.sent == [] and await get_balance(UID) == 40_000
-    assert "ignored" in visitors.record(UID) and today["message"] is None
+    assert "ignored" in visitors.record(UID) and "rolled" not in visitors.record(UID)
 
-    await visitors.greet(member, channel, FakeGuild(gid=GID))
+    await _click(member, channel=channel)                    # the settlement, then the day's visitor
     assert len(channel.sent) == 2 and await get_balance(UID) < 40_000
 
 
@@ -828,7 +910,7 @@ def _admin_ctx(channel=None):
     return FakeCtx(author=FakeMember(uid=7, display_name="admin"), guild=guild, channel=channel or _Channel(guild=guild))
 
 
-async def test_a_rigged_visitor_comes_with_the_next_claim_even_while_switched_off(db):
+async def test_a_rigged_visitor_comes_with_the_next_dailies_click_even_while_switched_off(db):
     from tests.test_money_flows import _StubBot
     member = await _player()
     _state.bot_settings[visitors.SETTING] = "off"
@@ -837,9 +919,24 @@ async def test_a_rigged_visitor_comes_with_the_next_claim_even_while_switched_of
 
     await cog.cmd_rig_visitor.callback(cog, ctx, member, "briefcase", "next")
     assert visitors.rigged(UID) == "briefcase" and "Found Briefcase" in _text(ctx)
+    assert "next dailies click" in _text(ctx)
 
-    assert await claim_daily(member) is not None
+    assert await claim_daily(member) is not None             # not a click: the rig waits
+    assert visitors.rigged(UID) == "briefcase" and visitors.pending(UID) is None
+    await _click(member, _Rng(0.99))
     assert visitors.pending(UID)["scenario"] == "briefcase" and visitors.rigged(UID) is None
+
+
+async def test_a_rig_comes_after_the_days_roll_but_never_over_a_visitor_still_waiting(db):
+    member = await _player()
+    channel = await _click(member, _Rng(0.99))               # today's roll: nobody came
+    visitors.set_rig(UID, "stranger")
+    await _click(member, _Rng(0.99), channel)
+    assert visitors.pending(UID)["scenario"] == "stranger"
+
+    visitors.set_rig(UID, "auditor")
+    await _click(member, _Rng(0.99), channel)
+    assert visitors.pending(UID)["scenario"] == "stranger" and visitors.rigged(UID) == "auditor"
 
 
 async def test_rig_now_posts_the_visitor_here_and_replaces_the_one_waiting(db):

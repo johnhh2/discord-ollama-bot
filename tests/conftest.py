@@ -73,7 +73,7 @@ def reset_bot_state(monkeypatch):
     _state.bot_settings[_global_events.EVENT_KEY] = _global_events.NONE
     _state.bot_settings.pop(_global_events.NEXT_KEY, None)
     monkeypatch.setattr(_global_events, "_unsaved", False)
-    # And no daily visitors, which would follow one claim in VISITOR_ODDS with a prompt.
+    # And no daily visitors, which would follow one dailies click in VISITOR_ODDS with a prompt.
     # tests/test_visitors.py switches them back on.
     import src.visitors as _visitors
     _state.bot_settings[_visitors.SETTING] = "off"

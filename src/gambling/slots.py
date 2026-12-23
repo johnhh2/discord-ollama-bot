@@ -414,7 +414,7 @@ class SlotsCog(commands.Cog):
         for uid_str in list(state.economy["users"]):
             key = visitors.rigged(int(uid_str))
             if key:
-                lines.append(f"👤 {await name(int(uid_str))} — {visitors.SCENARIOS[key].name} on their next daily")
+                lines.append(f"👤 {await name(int(uid_str))} — {visitors.SCENARIOS[key].name} on their next dailies click")
         return lines
 
     async def _rig_form(self, ctx: commands.Context, *, kind: "str | None", target, qty: "str | None") -> None:
@@ -427,7 +427,7 @@ class SlotsCog(commands.Cog):
             "**A game** (🎰 🪙 🎫 🦹) asks for the player and an amount. `cancel` as the amount clears that "
             "game's rig, and `!unrig @user` clears all of a player's.",
             "🌐 **Global event** is for everyone, so it asks for no player: today or tomorrow, then the event.",
-            "👤 **Player event** sends one player a daily visitor, on their next daily or right now.",
+            "👤 **Player event** sends one player a daily visitor, on their next dailies click or right now.",
         ]
         if active:
             desc += ["", "**Active riggings:**", *active]
@@ -452,7 +452,7 @@ class SlotsCog(commands.Cog):
                         *((f"{s.emoji} {s.name}", s.key) for s in visitors.SCENARIOS.values()),
                         ("Clear this player's rig", "cancel"))),
                     Field("when", "When", kind="choices", defaults=("next",), options=(
-                        ("On their next daily claim", "next"), ("Right now, in this channel", "now"))),
+                        ("On their next dailies click", "next"), ("Right now, in this channel", "now"))),
                 )))
             else:
                 choices.append(FormChoice(key, label, title=f"Rig {label}", style=style,
@@ -727,13 +727,14 @@ class SlotsCog(commands.Cog):
         await ctx.send(embed=emb("🌐 Global Event Rigged", body, C_GOLD))
 
     @cmd_rig.command(name="visitor", hidden=True,
-                     help="Send one player a daily visitor, on their next daily claim or right now",
+                     help="Send one player a daily visitor, on their next dailies click or right now",
                      usage="[player] [stranger|auditor|briefcase|cancel] [next|now]")
     async def cmd_rig_visitor(self, ctx: commands.Context, target: Optional[GlobalUser] = None,
                               visitor: str = None, when: str = None):
         """Hidden admin-only command: the player event. `next` waits for the
-        player's next daily claim (set even while visitors are switched off);
-        `now` posts it here, replacing any visitor they have."""
+        player's next 🗓️ click in a dailies channel (set even while visitors
+        are switched off, and honoured after the day's own roll); `now` posts
+        it here, replacing any visitor they have."""
         if target is None:
             await self._rig_form(ctx, kind="visitor", target=None, qty=None)
             return
@@ -765,9 +766,10 @@ class SlotsCog(commands.Cog):
         if when is None:
             when = await confirm_choice(
                 ctx, title="👤 Rig Player Event", payer=ctx.author,
-                description=f"**Next daily** brings {scenario.name} to **{name}** with their next daily claim.\n"
+                description=f"**Next dailies click** brings {scenario.name} to **{name}** with their next 🗓️ click "
+                            "in a dailies channel, once no other visitor is waiting for them.\n"
                             "**Right now** posts it in this channel, replacing any visitor they have.",
-                choices=[{"label": "Next daily", "value": "next", "default": True},
+                choices=[{"label": "Next dailies click", "value": "next", "default": True},
                          {"label": "Right now", "value": "now"}],
             )
             if when is None:
@@ -778,12 +780,12 @@ class SlotsCog(commands.Cog):
                                          "to make an offer.", C_RED))
             return
         if when.lower() not in ("next", "daily", "tomorrow"):
-            await ctx.send(embed=emb("❌ Rig", "When is `next` (their next daily claim) or `now`.", C_RED))
+            await ctx.send(embed=emb("❌ Rig", "When is `next` (their next dailies click) or `now`.", C_RED))
             return
         visitors.set_rig(uid, scenario.key)
         await save_economy(uid=uid)
         await ctx.send(embed=emb("👤 Player Event Rigged",
-                                 f"**{name}**'s next daily claim brings **{scenario.emoji} {scenario.name}**.", C_GOLD))
+                                 f"**{name}**'s next dailies click brings **{scenario.emoji} {scenario.name}**.", C_GOLD))
 
     @commands.command(name="unrig", hidden=True)
     async def cmd_unrig(self, ctx: commands.Context, target: Optional[GlobalUser] = None):

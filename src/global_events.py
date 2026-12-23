@@ -56,7 +56,7 @@ EVENTS: dict[str, GlobalEvent] = {e.key: e for e in (
     GlobalEvent("upgrade_sale", "Renovation Sale", "🔨", 10, "assets",
                 f"Every property upgrade is **{SALE_PCT}% off** today."),
     GlobalEvent("visitors", "Visitor Day", "🚪", 20, "gambling",
-                "Everyone who claims their daily today gets a visitor."),
+                "Everyone's first 🗓️ click in a dailies channel today brings a visitor."),
 )}
 
 
@@ -220,7 +220,7 @@ def crime_chance(chance: float, cap: float = 1.0) -> float:
 
 
 def visitor_day(now: float | None = None) -> bool:
-    """Whether every daily claim brings a visitor today (src/visitors.py)."""
+    """Whether the day's visitor roll is certain (src/visitors.py)."""
     return active("visitors", now)
 
 

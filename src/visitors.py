@@ -1,12 +1,14 @@
 """Daily visitors: a stranger, an auditor or a found briefcase that some
-daily claims bring, each with a gamble and a safe choice. src/stranger.py
-holds the offer maths; this is the lifecycle. See AGENTS.md: Daily visitors.
+🗓️ clicks in a dailies channel bring, each with a gamble and a safe choice.
+Claiming the daily any other way brings nobody. src/stranger.py holds the
+offer maths; this is the lifecycle. See AGENTS.md: Daily visitors.
 
 A player's record is `economy_users.visitor`: `offer` (today's, waiting for
-an answer), `ignored` (an unanswered one still to settle) and `rig` (the
-scenario `!rig visitor` set for their next claim). An offer's amounts, its
-damage target and the insurance tiers that cover it are fixed when it rolls;
-only the draw waits for the answer, so nothing stored can spoil it.
+an answer), `ignored` (an unanswered one still to settle), `rig` (the
+scenario `!rig visitor` set for their next click) and `rolled` (the gameplay
+day whose roll is spent). An offer's amounts, its damage target and the
+insurance tiers that cover it are fixed when it rolls; only the draw waits
+for the answer, so nothing stored can spoil it.
 """
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ from discord import ui
 from src import global_events, state, stranger
 from src.helpers import emb, C_GOLD, C_GREEN, C_GREY, C_RED
 
-VISITOR_ODDS = 5            # one daily claim in this many brings a visitor
+VISITOR_ODDS = 5            # one day's roll in this many brings a visitor
 SETTING = "visitors"        # state.bot_settings: "on" / "off", missing means on
 FREE_CAMPAIGN_MAX = 25      # the best a stranger's free Marketing Campaign rolls
 # Flips to True with the consumables; until then no offer carries that row.
@@ -193,17 +195,29 @@ def amount(offer: dict) -> int:
     return offer["price"] or abs(offer["sure"])
 
 
-def roll(uid: int, guild_id: int | None, rng=random) -> dict | None:
-    """Maybe bring `uid` a visitor with this daily claim. Synchronous: claim
-    paths call it once per claimed day, after the claim's coins are in and
-    before they save the row. A rig forces its scenario, the switch off or
-    not; Visitor Day (a global event) makes the roll certain."""
+def _roll_due(rec: dict, guild_id: int | None) -> bool:
+    """Whether a click may roll: once a gameplay day, or again for a rig, and
+    never over a visitor still waiting. Where `gambling` is off the roll
+    waits for a click in a server that allows it."""
     from src.features import feature_enabled
-    rec = record(uid)
     _expire(rec)
-    rig = rec.get("rig")
     if guild_id is not None and not feature_enabled(guild_id, "gambling"):
+        return False
+    if "offer" in rec:
+        return False
+    return rec.get("rolled") != _today() or rec.get("rig") is not None
+
+
+def roll(uid: int, guild_id: int | None, rng=random) -> dict | None:
+    """Maybe bring `uid` a visitor. Synchronous, and the day's roll is spent
+    before it returns, visitor or not; the caller saves the row. Only
+    `dailies_click` calls it. A rig forces its scenario, the switch off or
+    not; Visitor Day (a global event) makes the roll certain."""
+    rec = record(uid)
+    if not _roll_due(rec, guild_id):
         return None
+    rec["rolled"] = _today()
+    rig = rec.get("rig")
     if rig is None:
         if not enabled():
             return None
@@ -307,11 +321,28 @@ async def _post_offer(member, channel, guild, offer: dict):
     return msg
 
 
+async def dailies_click(member, channel, guild, rng=random) -> None:
+    """The 🗓️ click on the dailies embed, once its claim and scratchoffs have
+    posted: the only thing that brings a visitor. Does nothing outside the
+    guild's dailies channel."""
+    from src.dailies import is_dailies_channel
+    from src.economy import _ensure_user
+    from src.persistence import save_economy
+    if not is_dailies_channel(guild, channel):
+        return
+    await _ensure_user(member.id)
+    # No await between the check and the roll that spends the day.
+    due = _roll_due(record(member.id), guild.id)
+    roll(member.id, guild.id, rng)
+    if due:
+        await save_economy(uid=member.id)
+    await greet(member, channel, guild)
+
+
 async def greet(member, channel, guild) -> None:
-    """After a daily claim has posted: settle a visitor the player left
-    unanswered, then show today's. Safe to call on any claim path, claimed
-    or not: each part happens once. Where `gambling` is off it does nothing,
-    and both wait for a claim in a server that allows them."""
+    """Settle a visitor the player left unanswered, then show today's. Safe
+    to repeat: each part happens once. Where `gambling` is off it does
+    nothing, and both wait for a click in a server that allows them."""
     from src.features import feature_enabled
     from src.persistence import save_economy
     user = state.economy["users"].get(str(member.id))

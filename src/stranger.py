@@ -16,7 +16,7 @@ one wins, and no cover loses more, whatever mix of rent and cash the player
 holds. Consumables, the campaign and jail count as zero coins.
 
 Everything here is pure; randomness comes through a passed-in `rng`.
-src/visitors.py rolls an offer on the daily claim and plays it out (see
+src/visitors.py rolls an offer on a dailies click and plays it out (see
 AGENTS.md: Daily visitors).
 """
 from __future__ import annotations

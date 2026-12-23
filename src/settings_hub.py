@@ -190,7 +190,7 @@ def _economy(*, global_admin: bool) -> list[Item]:
         key="returning-gift", label="🎁 Returning player gift (global) — coins for players back after a long break",
         value=_on(back_on), method="settings_returning_gift", args=("off" if back_on else "on",),
     ), Item(
-        key="visitors", label="🚪 Daily visitors (global) — a stranger, auditor or briefcase on some daily claims",
+        key="visitors", label="🚪 Daily visitors (global) — a stranger, auditor or briefcase on some dailies clicks",
         value=_on(visitors.enabled()), method="settings_visitors", args=("off" if visitors.enabled() else "on",),
     )]
 
