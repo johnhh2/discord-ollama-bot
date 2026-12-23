@@ -47,6 +47,7 @@ from src.properties import bank_property_revenue, find_property
 from src import property_theft
 from src.property_repair import auto_repair, auto_repair_on, claim_report
 from src.confirm_view import confirm_purchase
+from src.forwarding import forward, refusal_for
 from src.steal_view import open_steal_panel
 from src.rankings_view import send_rankings
 from src.crime_result import retry_mug, retry_property, retry_steal, show_crime_result
@@ -316,18 +317,44 @@ async def _chase(ctx: commands.Context, success: bool):
     return msg
 
 
+def _typed_rest(ctx: commands.Context, argument: str) -> str:
+    """Everything typed after the command, for a converter whose value can
+    be several tokens ("Moon Base"); `argument` when nothing was typed."""
+    if ctx.prefix is not None and ctx.invoked_with:
+        return ctx.message.content[len(ctx.prefix) + len(ctx.invoked_with):].strip() or argument
+    return argument
+
+
 class _StealTarget(commands.Converter):
     """`!steal`'s argument: a property's name (or an owner's custom name)
     wins over a member's. The whole argument text is tried as a deed, since
     "Moon Base" is two tokens; anything else goes to OptionalMember."""
 
     async def convert(self, ctx: commands.Context, argument: str):
-        rest = argument
-        if ctx.prefix is not None and ctx.invoked_with:
-            rest = ctx.message.content[len(ctx.prefix) + len(ctx.invoked_with):].strip() or argument
-        prop = find_property(rest)
+        prop = find_property(_typed_rest(ctx, argument))
         if prop is not None:
             return prop
+        return await OptionalMember().convert(ctx, argument)
+
+
+class _DeedGift:
+    """`!give`'s words when they name a property instead of coins."""
+
+    def __init__(self, words: tuple[str, ...]):
+        self.words = words
+
+
+class _PayTarget(commands.Converter):
+    """`!pay`'s first argument: the member to pay, unless everything typed
+    names a property to give (`!give Moon Base @user`, either way round;
+    see `split_gift`). Nothing is resolved here, so `!assets gift` asks
+    about an unclear user once."""
+
+    async def convert(self, ctx: commands.Context, argument: str):
+        from src.cogs.assets_cog import split_gift  # at call time: a cog module, reloaded as an extension
+        words = tuple(_typed_rest(ctx, argument).replace('"', "").split())
+        if ctx.bot.get_command("assets gift") is not None and split_gift(words, ctx.author.id, payable=True):
+            return _DeedGift(words)
         return await OptionalMember().convert(ctx, argument)
 
 
@@ -2331,13 +2358,26 @@ class EconomyCog(commands.Cog):
         await send_ephemeral(ctx, embed=emb("📊 Economy", stats, C_GOLD))
 
     @commands.command(name="pay", aliases=["give", "gift", "donate", "tip", "send"],
-                      help="Send coins from your wallet to another user, or to @Bot for the house pot", usage="<@user> <amount>")
-    async def cmd_pay(self, ctx: commands.Context, recipient: OptionalMember = None, amount: str = None):
+                      help="Send coins from your wallet to another user (or to @Bot for the house pot), or give them one of your properties",
+                      usage="<@user> <amount> | <property> [@user]")
+    async def cmd_pay(self, ctx: commands.Context, recipient: _PayTarget = None, amount: str = None):
+        if isinstance(recipient, _DeedGift):
+            # `!assets gift` does it, behind the gates a direct call skips.
+            gift = self.bot.get_command("assets gift")
+            refusal = refusal_for(ctx, gift, level=False)
+            if refusal:
+                await ctx.send(refusal)
+                return
+            await forward(ctx, gift, *recipient.words)
+            return
         if recipient is None or amount is None:
             # Echo the alias the user typed (!give, !gift, ...) — a hardcoded
             # `!pay` here reads as "that command doesn't exist, use !pay".
             invoked = getattr(ctx, "invoked_with", None) or "pay"
-            await ctx.send(f"Usage: `!{invoked} @user <amount>`")
+            usage = f"Usage: `!{invoked} @user <amount>`"
+            if feature_enabled(ctx.guild.id if ctx.guild else None, "assets"):
+                usage += f", or `!{invoked} <property name> @user` to give a property"
+            await ctx.send(usage)
             return
         if recipient.id == ctx.author.id:
             await ctx.send(embed=emb("❌ Invalid Recipient", f"**{ctx.author.display_name}** can't pay themselves.", C_RED))

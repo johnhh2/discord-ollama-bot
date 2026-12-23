@@ -702,7 +702,7 @@ async def test_pay_usage_message_echoes_invoked_alias(db):
     ctx.invoked_with = "give"
     await cog.cmd_pay.callback(cog, ctx, recipient=None, amount="1")
 
-    assert ctx.sent_messages == ["Usage: `!give @user <amount>`"]
+    assert ctx.sent_messages == ["Usage: `!give @user <amount>`, or `!give <property name> @user` to give a property"]
 
 
 async def test_pay_usage_message_defaults_to_pay_without_invoked_with(db):
@@ -714,6 +714,20 @@ async def test_pay_usage_message_defaults_to_pay_without_invoked_with(db):
     ctx = FakeCtx(author=sender, guild=FakeGuild(gid=42))
     ctx.bot = _StubBot()
     await cog.cmd_pay.callback(cog, ctx, recipient=None, amount=None)
+
+    assert ctx.sent_messages == ["Usage: `!pay @user <amount>`, or `!pay <property name> @user` to give a property"]
+
+
+async def test_pay_usage_leaves_properties_out_where_assets_are_off(db):
+    from src.features import set_feature
+    cog = EconomyCog(bot=_StubBot())
+    ctx = FakeCtx(author=FakeMember(uid=507), guild=FakeGuild(gid=42))
+    ctx.bot = _StubBot()
+    set_feature(42, "assets", False)
+    try:
+        await cog.cmd_pay.callback(cog, ctx, recipient=None, amount=None)
+    finally:
+        set_feature(42, "assets", True)
 
     assert ctx.sent_messages == ["Usage: `!pay @user <amount>`"]
 

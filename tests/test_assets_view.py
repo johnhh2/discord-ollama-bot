@@ -173,10 +173,12 @@ async def test_manage_shows_the_actions_for_the_picked_deed(db, forwarded):
     await _button(view, "Manage properties").callback(_interaction(1))
     assert "Sell" not in _labels(view)
     await _pick(view, "lemonade_stand", 1)
-    assert _labels(view)[1:] == ["Sell", "Unlist", "Upgrade", "Rename", "Back"]
+    assert _labels(view)[1:] == ["Sell", "Unlist", "Upgrade", "Rename", "Gift", "Back"]
 
     await _button(view, "Unlist").callback(_interaction(1))
     assert forwarded[-1] == ("unlist", (), {"name": "lemonade_stand"})
+    await _button(view, "Gift").callback(_interaction(1))
+    assert forwarded[-1] == ("gift", ("lemonade_stand",), {})     # no user: the command asks who
     press = _interaction(1)
     await _button(view, "Sell").callback(press)
     modal = press.response.send_modal.await_args.args[0]
@@ -191,7 +193,7 @@ async def test_manage_hides_unlist_and_upgrade_when_they_dont_apply(db):
     view = AssetsView(AssetsCog(bot=None), FakeMember(uid=1), mode="manage")
     view.message = FakeMessage()
     await _pick(view, "lemonade_stand", 1)
-    assert _labels(view)[1:] == ["Sell", "Rename"]
+    assert _labels(view)[1:] == ["Sell", "Rename", "Gift"]
 
 
 async def test_manage_offers_upgrade_while_only_the_gamble_is_left(db):

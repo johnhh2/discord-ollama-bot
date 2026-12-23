@@ -2,7 +2,8 @@
 
 Browse the catalog, buy unique bot-wide deeds from the bank, list them for
 sale at any price on the global marketplace (cross-server: a deed listed in
-one guild can be bought from any other), and earn daily revenue that is
+one guild can be bought from any other), give them away (`!assets gift`,
+which `!give <property>` forwards to), and earn daily revenue that is
 banked automatically with the owner's daily claim (see src/properties.py
 and the property-revenue hook in events.claim_daily).
 
@@ -19,7 +20,7 @@ from discord.ext import commands
 from src.helpers import (
     emb, C_GREEN, C_RED, C_GOLD, C_PURPLE,
     parse_amount, parse_int_amount, send_ephemeral, shop_charge,
-    announce_record,
+    announce_record, resolve_member, _USER_TOKEN_RE,
 )
 from src.economy import add_balance, add_guild_house, _ensure_user, get_balance, get_insurance_tier, get_insurance_expiry
 from src.properties import (
@@ -30,7 +31,7 @@ from src.properties import (
     find_property, owned_properties, owned_property_count,
     portfolio_value, portfolio_daily_revenue, accrual_cap,
     pending_property_revenue, property_value, property_daily_revenue,
-    bank_buyback_offer,
+    bank_buyback_offer, gift_start,
 )
 from src.artifacts import has_upgrade_discount, property_upgrade_cost
 from src import global_events
@@ -40,6 +41,7 @@ from src.confirm_view import confirm_choice, confirm_prompt, confirm_purchase, p
 from src.persistence import save_economy, save_property_owner, delete_property_owner, try_set_record
 from src.property_repair import auto_repair, auto_repair_on
 from src.settings_views import open_form, pick_from_list
+from src.pickers import pick_one_user
 from src import property_theft, state
 
 
@@ -83,6 +85,69 @@ def split_sale(args: tuple[str, ...], uid: int) -> tuple[str, str | None]:
     if named or (rest and _reads_as_price(last)):
         return rest, last
     return whole, None
+
+
+def _reads_as_amount(word: str) -> bool:
+    """A coin amount, which a bare user id is not."""
+    return _reads_as_price(word) and not _USER_TOKEN_RE.fullmatch(word)
+
+
+def split_gift(words: tuple[str, ...], uid: int, *, payable: bool = False) -> tuple[str, str | None] | None:
+    """Words naming a property and maybe who gets it, either way round, as
+    (name, who); None when they name no property. The whole text is tried
+    first, so a name isn't cut short, and a deed of `uid`'s own wins.
+
+    `payable` is `!give`, whose words may be `<user> <amount>` instead: there
+    an amount is never a name or a user, and someone else's deed gives way
+    to a payment, so a business renamed "bob 5k" can't take over
+    `!give bob 5k`."""
+    splits = [(" ".join(words), None)]
+    if len(words) > 1:
+        splits += [(" ".join(words[:-1]), words[-1]), (" ".join(words[1:]), words[0])]
+    named = [(name, who) for name, who in splits if find_property(name) is not None]
+    if payable:
+        named = [(name, who) for name, who in named
+                 if not _reads_as_amount(name) and not (who and _reads_as_amount(who))]
+    for name, who in named:
+        if (_owner_row(find_property(name)["id"]) or {}).get("owner_id") == uid:
+            return name, who
+    if not named or (payable and len(words) > 1 and _reads_as_amount(words[1])):
+        return None
+    return named[0]
+
+
+def gift_terms(prop: dict, row: dict, recipient, now: float) -> str:
+    """The gift prompt's body: what goes with the deed and what doesn't."""
+    from src.economy import gameplay_day
+    pid = prop["id"]
+    goes = []
+    if row.get("upgraded"):
+        up_name, _, up_boost = PROPERTY_UPGRADES[pid]
+        goes.append(f"⭐ **{up_name}** (+{up_boost}% revenue)")
+    if row.get("secured"):
+        goes.append("🛡️ **Security**")
+    if row.get("custom_name"):
+        goes.append(f"the name **{row['custom_name']}**")
+    lines = [
+        f"Give {_fmt_prop(prop, row)} to **{recipient.display_name}** for free. **This can't be undone.**",
+        "",
+        "**Goes with it:** " + (", ".join(goes) if goes else "nothing extra; it has no upgrades or custom name"),
+    ]
+    if has_upgrade(row, "gamble"):
+        lines.append(f"**Doesn't go with it:** your 🎲 {GAMBLE_NAME}, {gamble_label(row['gamble_pct'])}. "
+                     "It is lost, as in a sale.")
+    if row.get("list_price"):
+        lines.append(f"🏷️ Its market listing at **{row['list_price']:,} 🪙** is removed.")
+    if property_theft.is_damaged(row):
+        lines.append(f"🔧 It's damaged; the **{property_theft.repair_split(row)[1]:,} 🪙** repair becomes theirs.")
+    earns = property_daily_revenue(pid, sale_row(row), current=True)
+    paid = gift_start(row, now) > now
+    lines.append(f"**Value:** {property_value(pid, row):,} 🪙 • it earns them **{earns:,} 🪙/day**"
+                 + (", from the next daily reset (today's rent on it is already paid)." if paid else "."))
+    paid_at = float(state.economy["users"].get(str(row["owner_id"]), {}).get("property_paid_at", 0.0) or 0.0)
+    if not paid and (not paid_at or gameplay_day(paid_at) < gameplay_day(now)):
+        lines.append("⚠️ You haven't claimed your daily today, so the rent it owes you is lost. Claim first to keep it.")
+    return "\n".join(lines)
 
 
 def gamble_label(pct: int) -> str:
@@ -497,17 +562,19 @@ class AssetsCog(commands.Cog):
             logging.info("[assets] could not DM seller %s about sale of %s", seller_id, pid)
         await self._offer_records(ctx)
 
-    async def _offer_records(self, ctx):
-        """Offer the buyer's new totals to the property records (guild only)."""
+    async def _offer_records(self, ctx, member=None):
+        """Offer a holder's new totals to the property records (guild only):
+        the invoker's, or `member`'s when a gift grew someone else's."""
         if ctx.guild is None:
             return
-        uid = ctx.author.id
+        member = member or ctx.author
+        uid = member.id
         count = owned_property_count(uid)
-        if await try_set_record(ctx.guild.id, "total_assets", count, uid, ctx.author.display_name):
-            await announce_record(ctx.channel, "total_assets", ctx.author.display_name, count, holder_id=uid)
+        if await try_set_record(ctx.guild.id, "total_assets", count, uid, member.display_name):
+            await announce_record(ctx.channel, "total_assets", member.display_name, count, holder_id=uid)
         value = portfolio_value(uid)
-        if await try_set_record(ctx.guild.id, "highest_property_value", value, uid, ctx.author.display_name):
-            await announce_record(ctx.channel, "highest_property_value", ctx.author.display_name, value, holder_id=uid)
+        if await try_set_record(ctx.guild.id, "highest_property_value", value, uid, member.display_name):
+            await announce_record(ctx.channel, "highest_property_value", member.display_name, value, holder_id=uid)
 
     # ── !assets sell / unlist ─────────────────────────────────────────────
     @cmd_assets.command(name="sell",
@@ -651,6 +718,130 @@ class AssetsCog(commands.Cog):
             row.update(prior)
             raise
         await ctx.send(embed=emb("🏷️ Unlisted", f"{_fmt_prop(prop, row)} is no longer for sale.", C_GREEN))
+
+    # ── !assets gift ──────────────────────────────────────────────────────
+    # A free change of owner, also reached by `!give <property>`. The deed
+    # moves as in a market sale (deed-bound upgrades, name and damage go;
+    # the listing and the gamble don't), and gift_start keeps one day's rent
+    # from being collected by both owners.
+    @cmd_assets.command(name="gift", aliases=["give", "transfer"],
+                        help="Give one of your properties to another user; its upgrades go with it, a marketing campaign doesn't",
+                        usage="<property name> [@user]")
+    async def assets_gift(self, ctx: commands.Context, *args):
+        uid = ctx.author.id
+        words = tuple(str(a) for a in args)
+        if not words:
+            mine = owned_rows(uid)
+            if not mine:
+                await ctx.send(embed=emb("🎁 Gift a Property", "You don't own any properties to give.", C_PURPLE))
+                return
+            picked = await pick_from_list(
+                ctx, title="🎁 Gift a Property",
+                description="Which property are you giving away?\nTyped: `!assets gift <property name> @user`.",
+                options=[(label, pid) for pid, label, _ in mine],
+                placeholder="Pick one of your properties…", multi=False,
+            )
+            if not picked:
+                return
+            words = (picked[0],)
+        split = split_gift(words, uid)
+        if split is None:
+            # Leave a typed user out of the name the error shows.
+            if len(words) > 1 and _USER_TOKEN_RE.fullmatch(words[-1]):
+                words = words[:-1]
+            elif len(words) > 1 and _USER_TOKEN_RE.fullmatch(words[0]):
+                words = words[1:]
+            await ctx.send(embed=emb("❌ Unknown Property", f"No property called `{' '.join(words)}` — see `!assets`.", C_RED))
+            return
+        name, who = split
+        prop = find_property(name)
+        row = _owner_row(prop["id"])
+        if row is None or row["owner_id"] != uid:
+            await ctx.send(embed=emb("❌ Not Yours", f"You don't own {_fmt_prop(prop)}.", C_RED))
+            return
+        if who is not None:
+            try:
+                recipient = await resolve_member(ctx, who)
+            except commands.BadArgument as exc:
+                if not getattr(exc, "handled", False):
+                    await ctx.send(embed=emb("❌ Unknown User", f"Couldn't find a user called `{who}`.", C_RED))
+                return
+        elif ctx.guild is None:
+            await ctx.send(embed=emb("🎁 Gift a Property", f"Say who gets it: `!assets gift {name} @user`.", C_PURPLE))
+            return
+        else:
+            recipient = await pick_one_user(
+                ctx, title="🎁 Gift a Property",
+                description=f"Who gets {_fmt_prop(prop, row)}?\nTyped: `!assets gift {name} @user`.",
+            )
+            if recipient is None:
+                return
+        await self._gift(ctx, prop, recipient)
+
+    @staticmethod
+    def _gift_refusal(uid: int, prop: dict, row: dict | None, recipient) -> discord.Embed | None:
+        """Why `uid` can't give this deed to `recipient` right now, or None.
+        No awaits: it runs again between the confirm and the claim."""
+        from src.level_unlocks import user_global_display_level
+        if row is None or row["owner_id"] != uid:
+            return emb("❌ Not Yours", f"You don't own {_fmt_prop(prop)}. Nothing was given.", C_RED)
+        if recipient.id == uid:
+            return emb("❌ Invalid Recipient", f"You already own {_fmt_prop(prop, row)}.", C_RED)
+        if getattr(recipient, "bot", False):
+            return emb("❌ Invalid Recipient", "Bots can't own property.", C_RED)
+        # A gift is held to the buyer's gates, or it would be the way round them.
+        lvl = user_global_display_level(recipient.id)
+        if lvl < prop["level"]:
+            return emb("🔒 Level Locked", f"{_fmt_prop(prop, row)} unlocks at **global Level {prop['level']}**, and "
+                                          f"**{recipient.display_name}** is Level {lvl}. Nothing was given.", C_RED)
+        if owned_property_count(recipient.id) >= max_owned():
+            return emb("🏘️ Portfolio Full", f"**{recipient.display_name}** already owns **{max_owned()}** properties, "
+                                            "the most anyone can hold. Nothing was given.", C_RED)
+        return None
+
+    async def _gift(self, ctx: commands.Context, prop: dict, recipient):
+        uid = ctx.author.id
+        pid = prop["id"]
+        await _ensure_user(recipient.id)
+        row = _owner_row(pid)
+        refusal = self._gift_refusal(uid, prop, row, recipient)
+        if refusal is not None:
+            await ctx.send(embed=refusal)
+            return
+        shown = dict(row)
+        if not await confirm_prompt(
+            ctx, title="🎁 Gift a Property", description=gift_terms(prop, row, recipient, time.time()),
+            payer=ctx.author, not_yours="Not your gift to confirm.",
+        ):
+            return
+        # The confirm wait is a long await: the deed may have sold, been
+        # robbed, listed or upgraded, and the recipient's portfolio filled.
+        # Re-check, then move the deed with no await before the save.
+        refusal = self._gift_refusal(uid, prop, _owner_row(pid), recipient)
+        if refusal is None and (_owner_row(pid) is not row or row != shown):
+            refusal = emb("🎁 Gift Changed", f"{_fmt_prop(prop, row)} changed while you were confirming (its listing, "
+                                             "upgrades or damage). Nothing was given; give it again to see it as it is now.", C_RED)
+        if refusal is not None:
+            await ctx.send(embed=refusal)
+            return
+        now = time.time()
+        starts = gift_start(row, now)
+        row.update(owner_id=recipient.id, acquired_at=starts, list_price=None, listed_at=None, gamble_pct=None)
+        try:
+            await save_property_owner(pid, row)
+        except Exception:
+            row.update(shown)
+            raise
+        lines = [
+            f"**{ctx.author.display_name}** gave {_fmt_prop(prop, row)} to **{recipient.display_name}**.",
+            f"It earns them **{property_daily_revenue(pid, row, current=True):,} 🪙/day**, banked with their daily claim"
+            + (f", from the next daily reset <t:{int(starts)}:R>." if starts > now else "."),
+        ]
+        if has_upgrade(shown, "gamble"):
+            lines.append(f"🎲 The {GAMBLE_NAME.lower()} ({_pct(shown['gamble_pct'])}) didn't go with it.")
+        await ctx.send(recipient.mention, embed=emb("🎁 Property Gifted", "\n".join(lines), C_GREEN),
+                       allowed_mentions=discord.AllowedMentions(users=[recipient]))
+        await self._offer_records(ctx, recipient)
 
     # ── !assets upgrade ───────────────────────────────────────────────────
     # Three upgrade types (UPGRADE_TYPES): revenue (PROPERTY_UPGRADES, the

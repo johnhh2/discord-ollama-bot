@@ -3,8 +3,8 @@
 One message, three modes: the portfolio (Browse / Manage, plus Repair while
 a deed is damaged), the market (a
 tier dropdown, then that tier's properties for sale, plus Buy) and manage (a dropdown of the
-invoker's deeds, then Sell / Unlist / Upgrade / Rename / Repair for the one
-picked).
+invoker's deeds, then Sell / Unlist / Upgrade / Rename / Repair / Gift for the
+one picked).
 Every action runs the typed `!assets` subcommand for the presser through
 `forwarding` (see AGENTS.md: Buttons that run commands), so its confirm
 prompts, re-checks and race guards are the typed path's; the card is
@@ -104,6 +104,8 @@ class AssetsView(ui.View):
                 self.add_item(_ActionButton("Rename", "✏️", discord.ButtonStyle.secondary, self._rename, row=1))
                 if is_damaged(row):
                     self.add_item(_ActionButton("Repair", "🔧", discord.ButtonStyle.danger, self._repair, row=1))
+                # Its own row: the five above can all show at once, and a row holds five.
+                self.add_item(_ActionButton("Gift", "🎁", discord.ButtonStyle.secondary, self._gift, row=2))
         if self.home:
             self.add_item(_ModeButton("Back", "◀️", "home", discord.ButtonStyle.secondary, row=4))
 
@@ -178,6 +180,10 @@ class AssetsView(ui.View):
 
     async def _repair_any(self, interaction):
         await self.run(interaction, "repair", content="!assets repair")
+
+    async def _gift(self, interaction):
+        # With no user typed, the command asks who gets it, then confirms.
+        await self.run(interaction, "gift", self.choice, content=f"!assets gift {self.choice}")
 
     async def _autorepair(self, interaction):
         await self.run(interaction, "autorepair", content="!assets autorepair")

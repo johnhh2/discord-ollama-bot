@@ -38,8 +38,10 @@ Artifact hooks (see src/artifacts.py):
                                         !assets upgrade; property_value still
                                         folds in the upgrade's full cost
 """
+import datetime
 import random
 import time
+from zoneinfo import ZoneInfo
 
 from src import state
 
@@ -699,3 +701,19 @@ async def bank_property_revenue(uid: int, now: float = None) -> int:
         user["property_revenue_total"] -= amount
         raise
     return amount
+
+
+def gift_start(row: dict, now: float) -> float:
+    """`acquired_at` for a deed its owner gives away at `now`. A gift is free,
+    so a deed whose rent for today already went to its owner's claim starts
+    paying the next owner at the next reset: handing it round can't collect
+    one day's rent twice. Never earlier than the stamp it carries, or a
+    second gift the same day would undo that."""
+    from src.economy import gameplay_day, next_daily_reset_ts
+    held_from = float(row["acquired_at"])
+    user = state.economy["users"].get(str(row["owner_id"]), {})
+    paid_at = float(user.get("property_paid_at", 0.0) or 0.0)
+    if paid_at > 0 and gameplay_day(paid_at) == gameplay_day(now) and held_from <= paid_at:
+        now_ct = datetime.datetime.fromtimestamp(now, ZoneInfo("America/Chicago"))
+        return float(next_daily_reset_ts(now_ct))
+    return max(now, held_from)
