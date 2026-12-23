@@ -438,14 +438,28 @@ async def test_ragebait_skips_when_target_is_insured(db, cog):
 
 # ── The daily ─────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("content, in_guild", [("!balance", True), ("!scratches", True), ("!balance", False)])
-async def test_no_message_claims_the_daily(db, cog, content, in_guild):
+@pytest.mark.parametrize("content, in_guild, during", [
+    ("!balance", True, None),
+    ("!scratches", True, None),
+    ("!balance", False, None),
+    ("thanks <@999999999>", True, "mention"),
+    ("good luck", True, "hangman"),
+    ("good luck", True, "blackjack"),
+])
+async def test_no_message_claims_the_daily(db, cog, monkeypatch, content, in_guild, during):
     """See AGENTS.md: Scratchoffs and the dailies bet."""
     player = FakeMember(uid=1010)
     channel = _Channel()
+    message = _Msg(player, content, FakeGuild(gid=42) if in_guild else None, channel)
+    if during == "mention":
+        message.mentions = [cog.bot.user]
+    elif during == "hangman":
+        monkeypatch.setitem(_state.active_hangman_games, channel.id, {})
+    elif during == "blackjack":
+        monkeypatch.setitem(_state.active_blackjack_games, player.id, {"channel_id": 0})
     await _economy.add_balance(player.id, 5000)
 
-    await cog.on_message(_Msg(player, content, FakeGuild(gid=42) if in_guild else None, channel))
+    await cog.on_message(message)
 
     user = _state.economy["users"][str(player.id)]
     assert user.get("daily_date") is None

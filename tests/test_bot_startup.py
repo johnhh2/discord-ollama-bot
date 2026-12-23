@@ -209,7 +209,6 @@ async def test_scratch_names_all_use_every_card(loaded_bot):
     old `!scratch 1` still parses, its number ignored."""
     from src.gambling.scratch_day import SCRATCH_COMMANDS
     cmd = loaded_bot.get_command("scratches")
-    # on_message recognises the command by these names.
     assert {cmd.name, *cmd.aliases} == set(SCRATCH_COMMANDS)
     for name in ("scratch", "scratchoff", "scratchoffs"):
         assert loaded_bot.get_command(name) is cmd

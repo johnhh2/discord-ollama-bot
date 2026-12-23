@@ -356,8 +356,8 @@ async def claim_daily(author, *, reserve_claim: bool = False) -> "DailyClaim | N
     is_new = user_data.get("last_daily", 0.0) == 0.0
     note_gifts(uid)  # before the stamps below erase the absence
     # Claim the day synchronously BEFORE the awaits (same fix as cmd_daily):
-    # add_balance yields, so two qualifying messages in quick succession
-    # would otherwise both pass the gate and double-award.
+    # add_balance yields, so two claims in quick succession would otherwise
+    # both pass the gate and double-award.
     user_data["daily_date"] = today
     if is_new:
         user_data["last_daily"] = time.time()
