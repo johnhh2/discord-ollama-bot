@@ -18,7 +18,7 @@ from discord.ext import commands
 
 from src.helpers import (
     emb, C_GREEN, C_RED, C_GOLD, C_PURPLE,
-    parse_amount, send_ephemeral, shop_charge,
+    parse_amount, parse_int_amount, send_ephemeral, shop_charge,
     announce_record,
 )
 from src.economy import add_balance, add_guild_house, _ensure_user, get_balance, get_insurance_tier, get_insurance_expiry
@@ -39,7 +39,7 @@ from src.rate_curves import property_pct_text
 from src.confirm_view import confirm_choice, confirm_prompt, confirm_purchase, price_changed
 from src.persistence import save_economy, save_property_owner, delete_property_owner, try_set_record
 from src.property_repair import auto_repair, auto_repair_on
-from src.settings_views import pick_from_list
+from src.settings_views import open_form, pick_from_list
 from src import property_theft, state
 
 
@@ -60,6 +60,29 @@ def _pct(p: int) -> str:
 _TYPE_WORDS = {"revenue": "revenue", "security": "security",
                "marketing": "gamble", "campaign": "gamble", "gamble": "gamble"}
 _TYPE_TITLES = {"revenue": "Revenue", "security": "Security", "gamble": GAMBLE_NAME}
+
+
+def _reads_as_price(word: str) -> bool:
+    return word.endswith("%") or parse_int_amount(word) is not None
+
+
+def split_sale(args: tuple[str, ...], uid: int) -> tuple[str, str | None]:
+    """`!assets sell` words as (name, price). The last word is the price
+    only when what is left names a property and the whole text isn't a deed
+    of `uid`'s own, so a name typed with no price isn't cut short. With no
+    property either way, a price-like last word still comes off the name the
+    error shows."""
+    whole, rest, last = " ".join(args), " ".join(args[:-1]), args[-1]
+    named = bool(rest) and find_property(rest) is not None
+    whole_prop = find_property(whole)
+    owns_whole = whole_prop is not None and (_owner_row(whole_prop["id"]) or {}).get("owner_id") == uid
+    if named and _reads_as_price(last) and not owns_whole:
+        return rest, last
+    if whole_prop is not None:
+        return whole, None
+    if named or (rest and _reads_as_price(last)):
+        return rest, last
+    return whole, None
 
 
 def gamble_label(pct: int) -> str:
@@ -488,32 +511,51 @@ class AssetsCog(commands.Cog):
 
     # ── !assets sell / unlist ─────────────────────────────────────────────
     @cmd_assets.command(name="sell",
-                        help="List a property on the cross-server market; at 75% of value or less the bank buys it instantly", usage="<name> <price>")
+                        help="List a property on the cross-server market; at 75% of value or less the bank buys it instantly", usage="<name> [price]")
     async def assets_sell(self, ctx: commands.Context, *args):
-        if len(args) < 2:
+        if not args:
             await ctx.send(embed=emb(
                 "🏷️ Sell a Property",
-                "Usage: `!assets sell <property name> <price>` — lists it on the "
-                "cross-server market. `!assets unlist <name>` removes the listing.",
+                "Usage: `!assets sell <property name> [price]` — lists it on the "
+                "cross-server market; leave the price out to be asked for it. "
+                "`!assets unlist <name>` removes the listing.",
                 C_PURPLE,
             ))
             return
-        name, price_str = " ".join(args[:-1]), args[-1]
+        uid = ctx.author.id
+        name, price_str = split_sale(args, uid)
         prop = find_property(name)
         if prop is None:
             await ctx.send(embed=emb("❌ Unknown Property", f"No property called `{name}` — see `!assets browse`.", C_RED))
             return
+        pid = prop["id"]
+
+        def _mine() -> dict | None:
+            row = _owner_row(pid)
+            return row if row is not None and row["owner_id"] == uid else None
+        if _mine() is None:
+            await ctx.send(embed=emb("❌ Not Yours", f"You don't own {_fmt_prop(prop)}.", C_RED))
+            return
+        if price_str is None:
+            from src.assets_view import SALE_PRICE_FIELD
+            values = await open_form(
+                ctx, title="🏷️ Sell a Property", button="Set a price…", fields=(SALE_PRICE_FIELD,),
+                description=f"What's your asking price for {_fmt_prop(prop, _mine())}?\n"
+                            f"Typed: `!assets sell {name} <price>`.",
+            )
+            if not values:
+                return
+            price_str = values["price"]
         price = await parse_amount(ctx, price_str)
         if price is None:
             return
         if price <= 0:
             await ctx.send(embed=emb("❌ Invalid Price", "Price must be positive.", C_RED))
             return
-        uid = ctx.author.id
-        pid = prop["id"]
-        row = _owner_row(pid)
-        if row is None or row["owner_id"] != uid:
-            await ctx.send(embed=emb("❌ Not Yours", f"You don't own {_fmt_prop(prop)}.", C_RED))
+        # The form and a percentage price both await: the deed may have sold.
+        row = _mine()
+        if row is None:
+            await ctx.send(embed=emb("❌ Not Yours", f"You no longer own {_fmt_prop(prop)}.", C_RED))
             return
 
         # A lowball listing (≤75% of the property's value, upgrade included)
@@ -557,7 +599,12 @@ class AssetsCog(commands.Cog):
                     C_GREEN,
                 ))
                 return
-            # Declined/timed out — fall through to the normal listing.
+            # Declined or timed out: list it instead, if it is still ours.
+            # The prompt is a long await, and a buyer may have taken it.
+            row = _mine()
+            if row is None:
+                await ctx.send(embed=emb("❌ Sale Failed", f"You no longer own {_fmt_prop(prop)}.", C_RED))
+                return
 
         now = time.time()
         prior = dict(row)

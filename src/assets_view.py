@@ -18,13 +18,17 @@ from discord import ui
 from src.forwarding import button_context, forward, refusal_for
 from src.helpers import emb, C_PURPLE
 from src.permissions import is_silenced
-from src.properties import PROPERTIES_BY_ID, can_buy_upgrade, upgrade_types_for
+from src.properties import PROPERTIES_BY_ID, PROPERTY_BANK_BUYBACK_PCT, can_buy_upgrade, upgrade_types_for
 from src.property_repair import auto_repair_on
 from src.property_theft import damaged_deeds, is_damaged
 from src.settings_views import Field, FormModal, MAX_OPTIONS
 
 ASSETS_TIMEOUT = 300.0
 _MAX_SELECTS = 4  # rows 0-3; row 4 holds the buttons
+# Asked by the Sell button and by `!assets sell <name>` typed with no price.
+SALE_PRICE_FIELD = Field(
+    "price", "Asking price", placeholder="250k", max_length=12,
+    description=f"At {PROPERTY_BANK_BUYBACK_PCT}% of its value or less, the bank offers to buy it instantly.")
 
 
 class AssetsView(ui.View):
@@ -184,10 +188,7 @@ class AssetsView(ui.View):
         async def submitted(submit, values):
             price = values["price"]
             await self.run(submit, "sell", pid, price, content=f"!assets sell {pid} {price}")
-        await interaction.response.send_modal(FormModal("Sell a property", (
-            Field("price", "Asking price", placeholder="250k", max_length=12,
-                  description="At 75% of its value or less, the bank offers to buy it instantly."),
-        ), on_submit=submitted))
+        await interaction.response.send_modal(FormModal("Sell a property", (SALE_PRICE_FIELD,), on_submit=submitted))
 
     async def _rename(self, interaction):
         pid = self.choice

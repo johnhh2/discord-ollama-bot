@@ -5,6 +5,7 @@ marketplace, and record wiring.
 import asyncio
 import datetime
 import time
+from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -479,6 +480,153 @@ async def test_cannot_list_property_you_dont_own(db):
     await AssetsCog.assets_sell.callback(cog, ctx, "Car", "Wash", "50000")
     assert "car_wash" not in _state.property_owners
     assert "Not Yours" in ctx.sent_embeds[-1].title
+
+
+async def _typed(content: str, uid: int) -> list:
+    """Run `content` through discord.py's real parsing; returns the embeds sent."""
+    from types import SimpleNamespace
+
+    import discord
+    from discord.ext import commands
+    from discord.ext.commands.view import StringView
+    bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
+    await bot.add_cog(AssetsCog(bot))
+    guild = FakeGuild(gid=GID)
+    guild.me = SimpleNamespace(id=999, display_name="bot")   # read by ctx.clean_prefix
+    message = SimpleNamespace(content=content, author=FakeMember(uid=uid), guild=guild,
+                              channel=SimpleNamespace(id=1), mentions=[], attachments=[], _state=None)
+    view = StringView(content)
+    ctx = commands.Context(message=message, bot=bot, view=view, prefix="!")
+    view.skip_string("!")
+    ctx.invoked_with = view.get_word()
+    ctx.command = bot.all_commands[ctx.invoked_with]
+    sent = []
+
+    async def _send(content=None, *, embed=None, **kwargs):
+        sent.append(embed)
+    ctx.send = _send
+    await ctx.command.invoke(ctx)
+    return sent
+
+
+async def _named_deeds(uid: int):
+    await _give_property(uid, "car_wash")
+    await _give_property(uid, "tattoo_parlor")
+    await _give_property(uid, "lemonade_stand")
+    await _give_property(uid, "hot_dog_cart")
+    _state.property_owners["tattoo_parlor"]["custom_name"] = "Chicago Bears"
+    _state.property_owners["lemonade_stand"]["custom_name"] = "Studio 54"
+    _state.property_owners["hot_dog_cart"]["custom_name"] = "Car Wash 2"
+
+
+@pytest.mark.parametrize("words, expected", [
+    ("Car Wash 50k", ("Car Wash", "50k")),
+    ("Car Wash", ("Car Wash", None)),
+    ("car_wash", ("car_wash", None)),
+    ("Chicago Bears", ("Chicago Bears", None)),
+    ("Chicago Bears 2.5m", ("Chicago Bears", "2.5m")),
+    ("Studio 54", ("Studio 54", None)),                      # a name that ends in a number
+    ("Studio 54 54", ("Studio 54", "54")),
+    ("Car Wash 2", ("Car Wash 2", None)),                    # their own deed, not Car Wash for 2 coins
+    ("Car Wash 2 90k", ("Car Wash 2", "90k")),
+    ("Car Wash fifty", ("Car Wash", "fifty")),               # a bad price is reported as a price
+    ("Nowhere 50k", ("Nowhere", "50k")),
+    ("Nowhere Special", ("Nowhere Special", None)),
+])
+async def test_sell_takes_the_last_word_as_the_price_only_when_the_rest_names_a_property(db, words, expected):
+    from src.cogs.assets_cog import split_sale
+    await _named_deeds(9120)
+    assert split_sale(tuple(words.split()), 9120) == expected
+
+
+async def test_a_name_that_ends_in_a_number_is_a_price_to_someone_who_doesnt_own_it(db):
+    from src.cogs.assets_cog import split_sale
+    await _named_deeds(9120)
+    assert split_sale(("Car", "Wash", "2"), 9129) == ("Car Wash", "2")
+    assert split_sale(("Studio", "54"), 9129) == ("Studio 54", None)   # no deed is called "Studio"
+
+
+async def test_declining_the_bank_offer_never_lists_a_deed_bought_meanwhile(db, monkeypatch):
+    uid = 9130
+    await _named_deeds(uid)
+
+    async def _declined(ctx, **kwargs):
+        _state.property_owners["car_wash"]["owner_id"] = uid + 1   # a market buyer took it during the prompt
+        return False
+    monkeypatch.setattr("src.cogs.assets_cog.confirm_prompt", _declined)
+
+    sent = await _typed("!assets sell Car Wash 1", uid)
+
+    assert sent[-1].title == "❌ Sale Failed"
+    assert _state.property_owners["car_wash"]["list_price"] is None
+
+
+async def test_sell_typed_with_no_price_keeps_the_whole_name_and_asks_for_one(db, monkeypatch):
+    uid = 9121
+    await _named_deeds(uid)
+    asked = {}
+
+    async def _form(ctx, *, description, fields, **kwargs):
+        asked.update(description=description, fields=[f.key for f in fields])
+        return {"price": "200k"}                             # above the bank's buyback line
+    monkeypatch.setattr("src.cogs.assets_cog.open_form", _form)
+
+    sent = await _typed("!assets sell Chicago Bears", uid)
+
+    assert "Chicago Bears" in asked["description"] and asked["fields"] == ["price"]
+    assert _state.property_owners["tattoo_parlor"]["list_price"] == 200_000
+    assert sent[-1].title == "🏷️ Listed For Sale"
+
+
+async def test_sell_typed_with_a_price_never_opens_the_form(db, monkeypatch):
+    uid = 9122
+    await _named_deeds(uid)
+    form = AsyncMock()
+    monkeypatch.setattr("src.cogs.assets_cog.open_form", form)
+
+    await _typed("!assets sell Chicago Bears 200k", uid)
+
+    assert _state.property_owners["tattoo_parlor"]["list_price"] == 200_000 and form.await_count == 0
+
+
+async def test_sell_with_no_price_lists_nothing_when_the_form_is_dismissed(db):
+    uid = 9123
+    await _named_deeds(uid)
+    assert await _typed("!assets sell Chicago Bears", uid) == []      # conftest dismisses the form
+    assert _state.property_owners["tattoo_parlor"]["list_price"] is None
+
+
+async def test_sell_with_no_price_names_the_whole_unknown_property(db):
+    sent = await _typed("!assets sell Green Bay Packers", 9124)
+    assert sent[-1].title == "❌ Unknown Property" and "`Green Bay Packers`" in sent[-1].description
+
+
+async def test_sell_never_asks_a_price_for_a_deed_you_dont_own(db, monkeypatch):
+    await _named_deeds(9125)
+    form = AsyncMock()
+    monkeypatch.setattr("src.cogs.assets_cog.open_form", form)
+    sent = await _typed("!assets sell Chicago Bears", 9126)
+    assert "Not Yours" in sent[-1].title and form.await_count == 0
+
+
+async def test_a_deed_sold_while_the_price_form_is_open_isnt_listed(db, monkeypatch):
+    uid = 9127
+    await _named_deeds(uid)
+
+    async def _form(ctx, **kwargs):
+        _state.property_owners["tattoo_parlor"]["owner_id"] = uid + 1
+        return {"price": "50k"}
+    monkeypatch.setattr("src.cogs.assets_cog.open_form", _form)
+
+    sent = await _typed("!assets sell Chicago Bears", uid)
+
+    assert "Not Yours" in sent[-1].title
+    assert _state.property_owners["tattoo_parlor"]["list_price"] is None
+
+
+async def test_bare_sell_shows_the_usage(db):
+    sent = await _typed("!assets sell", 9128)
+    assert sent[-1].title == "🏷️ Sell a Property" and "Usage" in sent[-1].description
 
 
 # ── records ──────────────────────────────────────────────────────────────────
