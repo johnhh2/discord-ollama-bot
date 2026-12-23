@@ -28,7 +28,7 @@ from src.artifacts import scratchoff_daily_cap
 from src.gambling.scratch_day import (
     SCRATCH_COMMANDS, day_groups, draw_card, get_day, open_cards,
 )
-from src.gambling.scratch_view import SCRATCH_ITEMS, post_cards
+from src.gambling.scratch_view import SCRATCH_ITEMS, auto_buy_tickets, post_cards
 from src import state, status_manager
 
 
@@ -184,6 +184,9 @@ async def reveal_cards(bot, author, channel, guild, day: dict, idxs: list[int]) 
     awaited since reading `open_cards` can't reveal one twice. A failure past
     that point never un-draws a card: add_balance credits the wallet in
     memory before saving it, so drawing the card again would pay it again.
+
+    Ends with `auto_buy_tickets`, so every way of revealing the last card
+    buys the ticket for a player who asked for that.
     """
     uid = author.id
     user = state.economy["users"][str(uid)]
@@ -218,6 +221,7 @@ async def reveal_cards(bot, author, channel, guild, day: dict, idxs: list[int]) 
     if day_total > 0 and await try_set_record(guild.id, "scratchoff_day", day_total, uid, author.display_name):
         day["record"] = [guild.id, day_total]
         await save_economy(uid=uid)
+    await auto_buy_tickets(bot, author, channel, guild, day)
 
 
 async def announce_finish(author, channel, guild, day: dict) -> None:

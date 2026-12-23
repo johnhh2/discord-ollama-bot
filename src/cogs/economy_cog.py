@@ -647,6 +647,29 @@ class EconomyCog(commands.Cog):
             )
         await ctx.send(embed=emb("🎟️ Daily Lottery Tickets", body, C_GREEN))
 
+    @cmd_daily.command(name="autoticket", aliases=["autotickets"],
+                       help="Choose whether today's lottery ticket is bought for you once your scratchoffs are revealed",
+                       usage="[on|off]")
+    async def cmd_daily_autoticket(self, ctx: commands.Context, setting: str = None):
+        from src.cogs.lottery_cog import DAILY_TICKET_PRICE
+        # Off by default: nothing spends a player's coins unasked.
+        enabled = await self._set_daily_flag(ctx, setting, "daily_ticket_auto", False)
+        if enabled is None:
+            return
+        if enabled:
+            body = (
+                f"Today's lottery ticket (**{DAILY_TICKET_PRICE:,} 🪙**) is now **bought for you** once your "
+                "scratchoffs are revealed: in every server or only that one, as `!daily tickets` says. "
+                "It is bought only while your wallet also covers the bet offered under your scratchoffs; "
+                "otherwise the 🎟️ button stays. `!daily autoticket off` goes back to the button."
+            )
+        else:
+            body = (
+                "Today's lottery ticket is now bought **only when you press 🎟️** under your scratchoffs "
+                "(the default). `!daily autoticket on` buys it for you once your scratchoffs are revealed."
+            )
+        await ctx.send(embed=emb("🛒 Automatic Lottery Ticket", body, C_GREEN))
+
 
     @commands.hybrid_command(name="balance", aliases=["bal", "b", "!", "$", "wallet"],
                              description="Show your wallet balance, or another user's",

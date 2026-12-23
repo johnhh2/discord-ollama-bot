@@ -30,8 +30,8 @@ from src import state, status_manager
 
 
 # One purchasable ticket per user per server per gameplay-day — sold from the
-# 🎟️ button under finished scratchoffs or the confirm prompt on !lottery. No bulk
-# buying, no discounts.
+# 🎟️ button under finished scratchoffs (or `!daily autoticket` in its place) or
+# the confirm prompt on !lottery. No bulk buying, no discounts.
 DAILY_TICKET_PRICE = 1000
 # Of each 1,000 🪙 ticket: 700 to the prize pool, 300 to the guild house
 # (same 70/30 split the old 10-coin tickets had).
@@ -360,13 +360,24 @@ class LotteryCog(commands.Cog):
         _line, embed = await self.purchase_daily_ticket(member, guild)
         await channel.send(embed=embed)
 
-    async def purchase_daily_ticket(self, member, guild) -> "tuple[str | None, discord.Embed]":
+    def daily_ticket_allowed(self, uid: int, guild_id: int) -> bool:
+        """What `refusal_for` checks for `!lottery` in that server (blocklist,
+        gambling switch, level lock), for a purchase with no ctx to check:
+        another server's, or `!daily autoticket`'s."""
+        from src.level_unlocks import is_locked_for
+        from src.permissions import is_silenced
+        return (not is_silenced(uid, guild_id) and feature_enabled(guild_id, "gambling")
+                and is_locked_for("lottery", uid, guild_id) is None)
+
+    async def purchase_daily_ticket(self, member, guild, *, keep: int = 0) -> "tuple[str | None, discord.Embed]":
         """Buy `member`'s once-a-day ticket for this guild's lottery, posting
         nothing.
 
         Returns (line, embed): the embed says what happened, and the line is
         the one-line version the 🎟️ button adds under finished scratchoffs
-        (src/gambling/scratch_view.py), or None if nothing was bought.
+        (src/gambling/scratch_view.py), or None if nothing was bought. `keep`
+        is what the wallet must still hold afterwards, for a purchase the
+        player didn't press for.
         """
         uid = member.id
         if getattr(member, "bot", False):
@@ -415,6 +426,14 @@ class LotteryCog(commands.Cog):
                 f"this server. Next one <t:{next_daily_reset_ts()}:R>.",
                 C_GREY,
             )
+        balance = state.economy["users"][str(uid)]["balance"]
+        if keep and balance < DAILY_TICKET_PRICE + keep:
+            return None, emb(
+                "💸 Insufficient Funds",
+                f"Today's ticket costs **{DAILY_TICKET_PRICE:,} 🪙** on top of the **{keep:,} 🪙** "
+                f"kept for your bet — you have **{balance:,} 🪙**.",
+                C_RED,
+            )
         row["daily_day"] = today
 
         result = await self._execute_purchase(guild.id, uid, 1, DAILY_TICKET_PRICE)
@@ -445,26 +464,22 @@ class LotteryCog(commands.Cog):
             C_GREEN,
         )
 
-    async def purchase_daily_tickets_elsewhere(self, member, guild) -> list[str]:
+    async def purchase_daily_tickets_elsewhere(self, member, guild, *, keep: int = 0) -> list[str]:
         """`purchase_daily_ticket` in every other server `member` shares with
         the bot, for the 🎟️ button under finished scratchoffs. Returns the
         names of the servers where a ticket was bought.
 
-        Skips what `refusal_for` would refuse there (blocklist, gambling
-        switch, level lock); purchase_daily_ticket's own refusals pass silently.
+        Skips where `daily_ticket_allowed` says no; purchase_daily_ticket's
+        own refusals pass silently.
         """
-        from src.level_unlocks import is_locked_for
-        from src.permissions import is_silenced
         bought = []
         for other in list(getattr(self.bot, "guilds", ())):
-            if other.id == guild.id or is_silenced(member.id, other.id):
+            if other.id == guild.id or not self.daily_ticket_allowed(member.id, other.id):
                 continue
             there = other.get_member(member.id)
-            if there is None or not feature_enabled(other.id, "gambling"):
+            if there is None:
                 continue
-            if is_locked_for("lottery", member.id, other.id) is not None:
-                continue
-            line, _embed = await self.purchase_daily_ticket(there, other)
+            line, _embed = await self.purchase_daily_ticket(there, other, keep=keep)
             if line is not None:
                 bought.append(other.name)
         return bought

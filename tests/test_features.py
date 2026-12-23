@@ -71,6 +71,7 @@ async def test_command_lookup_walks_prefixes_like_the_permission_gate():
     assert command_features("shop bounty") == ("economy",)
     assert command_features("graph savings") == ("savings",)
     assert command_features("daily property") == ("assets",)
+    assert command_features("daily autoticket") == ("gambling",)
     assert command_features("chess") == () and command_features("idle shop") == ()
 
 

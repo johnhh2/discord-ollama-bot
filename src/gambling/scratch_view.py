@@ -7,7 +7,8 @@ buttons all sit underneath. A V2 message can't carry an embed or go back to
 one.
 
 Under the cards are the buttons that act on the whole day: Scratch all while
-cards are left, then the bets and the lottery ticket.
+cards are left, then the bets and the lottery ticket (which `!daily
+autoticket` buys without the press).
 
 Every button is a DynamicItem, registered in ScratchoffCog.cog_load, whose
 custom_id names the player and the day. Messages are always rebuilt from the
@@ -238,6 +239,48 @@ async def redraw(interaction: discord.Interaction, day: dict) -> None:
             _release_finished(bot, day)
 
 
+# ── the lottery ticket ───────────────────────────────────────────────────────
+
+async def buy_day_tickets(lottery, member, guild, day: dict, *, keep: int = 0) -> "str | None":
+    """Buy today's lottery ticket in `guild` and, with `!daily tickets` on, in
+    the player's other servers, and put the line saying so on the day's
+    record. Returns why none was bought in `guild`, or None. `keep` goes to
+    every purchase. The caller redraws."""
+    uid = member.id
+    line, embed = await lottery.purchase_daily_ticket(member, guild, keep=keep)
+    refused = None if line else f"**{embed.title}**\n{embed.description}"
+    everywhere = state.economy["users"].get(str(uid), {}).get("daily_ticket_everywhere", True)
+    elsewhere = await lottery.purchase_daily_tickets_elsewhere(member, guild, keep=keep) if everywhere else []
+    if elsewhere:
+        names = ", ".join(f"**{n}**" for n in elsewhere)
+        prior = line or day.get("tickets", {}).get(str(guild.id))
+        line = "\n".join(filter(None, [prior, f"🎟️ Also bought today's ticket in {names}"]))
+    if line:
+        day.setdefault("tickets", {})[str(guild.id)] = line
+        await save_economy(uid=uid)
+    return refused
+
+
+async def auto_buy_tickets(bot, member, channel, guild, day: dict) -> None:
+    """`!daily autoticket`: buy the ticket once no card is left to reveal,
+    wherever the 🎟️ button would be offered. The bet about to be offered stays
+    affordable, and whatever stops the purchase leaves the button to press."""
+    uid = member.id
+    if guild is None or not state.economy["users"][str(uid)].get("daily_ticket_auto", False):
+        return
+    today = day["day"]
+    if today != _ct_today() or open_cards(uid, today) or not _can_buy_ticket(uid, guild.id, channel.id, today):
+        return
+    lottery = bot.get_cog("LotteryCog")
+    if lottery is None or not lottery.daily_ticket_allowed(uid, guild.id):
+        return
+    try:
+        await buy_day_tickets(lottery, member, guild, day, keep=bet_stake(uid, day)[0])
+    except Exception:
+        # The cards are drawn and paid by now, and still have to be shown.
+        logging.exception("[scratchoff] automatic ticket failed for %s", uid)
+
+
 # ── buttons ──────────────────────────────────────────────────────────────────
 
 def _refusal(interaction: discord.Interaction, day: str, *names: str) -> "str | None":
@@ -376,23 +419,10 @@ class ScratchTicketButton(ui.DynamicItem[ui.Button],
         if lottery is None or interaction.guild is None:
             return
         day = get_day(self.uid, self.day)  # before the purchase, which may outlast the day
-        line, refused = None, None
         if open_cards(self.uid, self.day):
             refused = "Scratch the rest of your cards first."
         else:
-            line, embed = await lottery.purchase_daily_ticket(interaction.user, interaction.guild)
-            if line is None:
-                refused = f"**{embed.title}**\n{embed.description}"
-            everywhere = state.economy["users"].get(str(self.uid), {}).get("daily_ticket_everywhere", True)
-            elsewhere = (await lottery.purchase_daily_tickets_elsewhere(interaction.user, interaction.guild)
-                         if everywhere else [])
-            if elsewhere:
-                names = ", ".join(f"**{n}**" for n in elsewhere)
-                prior = line or day.get("tickets", {}).get(str(interaction.guild.id))
-                line = "\n".join(filter(None, [prior, f"🎟️ Also bought today's ticket in {names}"]))
-        if line:
-            day.setdefault("tickets", {})[str(interaction.guild.id)] = line
-            await save_economy(uid=self.uid)
+            refused = await buy_day_tickets(lottery, interaction.user, interaction.guild, day)
         await redraw(interaction, day)
         if refused:
             await interaction.followup.send(refused, ephemeral=True)

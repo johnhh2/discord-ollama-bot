@@ -394,6 +394,21 @@ async def test_two_quick_first_scratches_claim_and_pay_once(table, monkeypatch):
     assert "🪙 Daily Reward" not in [m.embed.title for m in table.channel.sent if m.embed is not None]
 
 
+async def test_typed_scratches_buys_the_ticket_with_autoticket_on(table, monkeypatch):
+    from src.cogs.lottery_cog import DAILY_TICKET_PRICE
+    from tests.test_dailies import _add_lottery_cog
+    _add_lottery_cog(table.bot, monkeypatch, TODAY)
+    _state.guild_settings[str(GID)]["lottery_channel"] = 600
+    table.user.update(daily_instant=True, daily_ticket_auto=True, balance=5_000)
+
+    await _type(table, monkeypatch, "!scratches")
+
+    msg, = _cards_sent(table)
+    assert table.user["balance"] == 5_000 + DAILY_REWARD + 500 - DAILY_TICKET_PRICE
+    assert layout_text(msg.view).splitlines()[-1].startswith("🎟️ Bought today's lottery ticket")
+    assert not any(cid.startswith("scratchticket:") for cid in button_ids(msg.view))
+
+
 async def test_another_bots_scratches_claims_no_daily(table, monkeypatch):
     other = FakeMember(uid=UID)
     other.bot = True
@@ -567,7 +582,7 @@ async def test_settings_panel_runs_the_typed_commands(table):
     from src.cogs.economy_cog import EconomyCog
     cog = EconomyCog(bot=table.bot)
     commands = {"daily instant": cog.cmd_daily_instant, "daily property": cog.cmd_daily_property,
-                "daily tickets": cog.cmd_daily_tickets}
+                "daily tickets": cog.cmd_daily_tickets, "daily autoticket": cog.cmd_daily_autoticket}
     for command in commands.values():
         command.cog = cog  # add_cog would
     table.bot.get_command = commands.get
@@ -581,16 +596,18 @@ async def test_settings_panel_runs_the_typed_commands(table):
         response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()), edit_original_response=_edit,
     )
 
-    picks = ["daily instant|on", "daily property|on", "daily tickets|off"]
+    picks = ["daily instant|on", "daily property|on", "daily tickets|off", "daily autoticket|on"]
     assert [o.value for o in view.children[0].options] == picks
     for value in picks:
         view.children[0]._values = [value]
         await view.pick(interaction, *value.split("|"))
 
     assert table.user["daily_instant"] is True and table.user["daily_gamble_property"] is True
-    assert table.user["daily_ticket_everywhere"] is False
-    assert [o.value for o in view.children[0].options] == ["daily instant|off", "daily property|off", "daily tickets|on"]
-    assert shown["embed"].fields[0].name == "🎟️ Daily Lottery Tickets"
+    assert table.user["daily_ticket_everywhere"] is False and table.user["daily_ticket_auto"] is True
+    assert [o.value for o in view.children[0].options] == [
+        "daily instant|off", "daily property|off", "daily tickets|on", "daily autoticket|off",
+    ]
+    assert shown["embed"].fields[0].name == "🛒 Automatic Lottery Ticket"
     assert table.channel.sent == []  # replies land in the panel
 
     interaction.user = FakeMember(uid=2)

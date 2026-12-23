@@ -37,7 +37,7 @@ PvP takes SAN or UCI moves, with board rendering, threat analysis (`!chessthreat
 - **Insurance.** Personal insurance refunds part of what crime takes from you; the thief still gets paid. Property insurance pays repair bills, and with a deed's security upgrade sends investigators who raise the thief's arrest odds. Bare `!shop insurance` is a menu; policies renew daily at the reset.
 - `!bounty <coins> [duration] <condition>` posts an escrowed reward anyone can claim, with the author accepting or rejecting by DM and a community vote for disputes.
 - `!leaderboard`, `!records` and `!economy` give rankings and a server overview.
-- **Dailies channel** (`!settings channel dailies`). A self-cleaning channel with one "Claim your dailies" message. Reacting 🗓️ claims the daily and plays your scratchoffs. Once they're revealed, buttons bet the winnings on a flip, slots or a race against the bot, or buy the day's lottery ticket. ⚙️ opens your own settings: reveal cards one at a time (`!daily instant off`), or add property rent to the bet (`!daily property on`). Results clear themselves after a few minutes, and big ones stay longer.
+- **Dailies channel** (`!settings channel dailies`). A self-cleaning channel with one "Claim your dailies" message. Reacting 🗓️ claims the daily and plays your scratchoffs. Once they're revealed, buttons bet the winnings on a flip, slots or a race against the bot, or buy the day's lottery ticket. ⚙️ opens your own settings: reveal cards one at a time (`!daily instant off`), add property rent to the bet (`!daily property on`), or have the day's lottery ticket bought for you (`!daily autoticket on`). Results clear themselves after a few minutes, and big ones stay longer.
 
 ## Shop and artifacts
 

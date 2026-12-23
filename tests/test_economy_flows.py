@@ -620,3 +620,60 @@ async def test_daily_property_flag_persists(db):
     await _persistence.init_db_state()
 
     assert _state.economy["users"][str(uid)]["daily_gamble_property"] is True
+
+
+async def _typed_daily(content: str, uid: int) -> list:
+    """Run `content` through discord.py's real parsing; returns the embeds sent."""
+    from types import SimpleNamespace
+
+    import discord
+    from discord.ext import commands
+    from discord.ext.commands.view import StringView
+    bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
+    cog = EconomyCog(bot)
+    await bot.add_cog(cog)
+    cog._insurance_sweep_task.cancel()   # add_cog started it, and it waits for a gateway
+    guild = FakeGuild(gid=1)
+    guild.me = SimpleNamespace(id=999, display_name="bot")   # read by ctx.clean_prefix
+    message = SimpleNamespace(content=content, author=FakeMember(uid=uid), guild=guild,
+                              channel=SimpleNamespace(id=1), mentions=[], attachments=[], _state=None)
+    view = StringView(content)
+    ctx = commands.Context(message=message, bot=bot, view=view, prefix="!")
+    view.skip_string("!")
+    ctx.invoked_with = view.get_word()
+    ctx.command = bot.all_commands[ctx.invoked_with]
+    sent = []
+
+    async def _send(content=None, *, embed=None, **kwargs):
+        sent.append(embed)
+    ctx.send = _send
+    await ctx.command.invoke(ctx)
+    return sent
+
+
+async def test_daily_autoticket_typed_is_off_until_turned_on_and_persists(db):
+    uid = 8109
+    await _economy._ensure_user(uid)
+    user = _state.economy["users"][str(uid)]
+    assert not user.get("daily_ticket_auto", False)
+
+    typed = (("!daily autoticket on", True), ("!daily autoticket ON", True), ("!daily autotickets off", False),
+             ("!daily autoticket", True), ("!daily autoticket maybe", True))
+    for content, expected in typed:
+        sent = await _typed_daily(content, uid)
+        assert user["daily_ticket_auto"] is expected, content
+    assert "`!daily autoticket on`" in sent[-1].description   # the refusal names the typed command
+    # Typing the setting claims nothing.
+    assert user.get("daily_date") is None and user["balance"] == 0
+
+    _state.economy["users"].clear()
+    await _persistence.init_db_state()
+    assert _state.economy["users"][str(uid)]["daily_ticket_auto"] is True
+
+    on = (await _typed_daily("!daily autoticket on", uid))[-1]
+    assert "bought for you" in on.description and "1,000 🪙" in on.description
+    off = (await _typed_daily("!daily autoticket off", uid))[-1]
+    assert "only when you press" in off.description
+    _state.economy["users"].clear()
+    await _persistence.init_db_state()
+    assert _state.economy["users"][str(uid)]["daily_ticket_auto"] is False

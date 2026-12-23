@@ -1933,3 +1933,8 @@ ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS new_player_gift BOOLEAN NOT N
 -- answer (its amounts are fixed when it rolls), an unanswered one still to
 -- settle, and any rig for the next one.
 ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS visitor TEXT NULL;
+
+-- ── 0100_daily_ticket_auto.sql ──
+-- 0100: !daily autoticket: the day's lottery ticket is bought as the last
+-- scratchoff is revealed, without the 🎟️ button. Off until a player opts in.
+ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS daily_ticket_auto BOOLEAN NOT NULL DEFAULT FALSE;

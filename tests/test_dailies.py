@@ -733,6 +733,161 @@ async def test_no_ticket_button_without_a_lottery(db, monkeypatch):
     assert not any(cid.startswith(TICKET) for cid in button_ids(_card_msgs(channel)[-1].view))
 
 
+# ── !daily autoticket ────────────────────────────────────────────────────────
+
+async def _autoticket_setup(monkeypatch, *, balance, auto=True):
+    """A player whose three cards all miss, in a server with a lottery."""
+    bot, guild, channel, member = await _claim_setup(monkeypatch)
+    _pin_no_natural_matches(monkeypatch)
+    _state.guild_settings["42"]["lottery_channel"] = 600
+    user = _state.economy["users"]["1"]
+    user["balance"] = balance
+    if auto:
+        user["daily_ticket_auto"] = True
+    lottery = _add_lottery_cog(bot, monkeypatch)
+    return SimpleNamespace(bot=bot, guild=guild, channel=channel, member=member, user=user, lottery=lottery,
+                           cog=_make_cog(bot))
+
+
+def _bought(gid=42) -> bool:
+    return (_state.lottery_ticket_grants.get((gid, 1)) or {}).get("daily_day") == TODAY
+
+
+@pytest.mark.asyncio
+async def test_autoticket_buys_as_the_dailies_finish_and_posts_nothing_more(db, monkeypatch):
+    # Exactly the ticket on top of the bet the claim is about to offer.
+    t = await _autoticket_setup(monkeypatch, balance=DAILY_TICKET_PRICE)
+
+    await t.cog.on_raw_reaction_add(_payload(message_id=777, member=t.member))
+
+    cards, = _card_msgs(t.channel)
+    # The daily streak's record, and nothing about the ticket.
+    assert [m.embed.title for m in t.channel.sent if m.embed is not None] == ["🏆 New Record!"]
+    assert _bought()
+    assert t.user["balance"] == DAILY_REWARD
+    lot = await _persistence.load_lottery(42)
+    assert lot["players"]["1"] == 1 and lot["prize_pool"] == TICKET_POOL_SHARE + 1_000
+    line = layout_text(cards.view).splitlines()[-1]
+    assert line.startswith("🎟️ Bought today's lottery ticket for **1,000 🪙**")
+    # Bought, so only the bets are offered, and the bet is still affordable.
+    assert button_ids(cards.view) == [f"{bet}:{DAILY_REWARD}" for bet in (FLIP, SLOTS, RACE)]
+    _state.economy["users"].clear()
+    await _persistence.init_db_state()
+    assert _state.economy["users"]["1"]["scratch_day"]["tickets"] == {"42": line}
+
+
+@pytest.mark.asyncio
+async def test_no_ticket_is_bought_unasked_by_default(db, monkeypatch):
+    t = await _autoticket_setup(monkeypatch, balance=5_000, auto=False)
+
+    await t.cog.on_raw_reaction_add(_payload(message_id=777, member=t.member))
+
+    cards, = _card_msgs(t.channel)
+    assert not _bought()
+    assert t.user["balance"] == 5_000 + DAILY_REWARD
+    assert "🎟️ Bought" not in layout_text(cards.view)
+    assert any(cid.startswith(TICKET) for cid in button_ids(cards.view))
+
+
+@pytest.mark.asyncio
+async def test_autoticket_never_spends_the_bet_on_offer(db, monkeypatch):
+    """Like auto-repair at the claim: one coin short of the ticket on top of
+    the stake buys nothing, and leaves the button, which still can."""
+    t = await _autoticket_setup(monkeypatch, balance=DAILY_TICKET_PRICE - 1)
+
+    await t.cog.on_raw_reaction_add(_payload(message_id=777, member=t.member))
+
+    cards, = _card_msgs(t.channel)
+    assert not _bought()
+    assert t.user["balance"] == DAILY_TICKET_PRICE - 1 + DAILY_REWARD
+    assert "🎟️ Bought" not in layout_text(cards.view)
+    done = await press(t.bot, cards, t.member, t.guild, t.channel, TICKET)
+    assert done.told is None and _bought()
+    assert t.user["balance"] == DAILY_REWARD - 1
+
+
+@pytest.mark.asyncio
+async def test_autoticket_waits_for_the_last_card(db, monkeypatch):
+    t = await _autoticket_setup(monkeypatch, balance=5_000)
+    t.user["daily_instant"] = False
+
+    await t.cog.on_raw_reaction_add(_payload(message_id=777, member=t.member))
+    cards, = _card_msgs(t.channel)
+    posted = len(t.channel.sent)
+    cards.view = (await press(t.bot, cards, t.member, t.guild, t.channel, f"scratch:1:{TODAY}:0")).view
+    assert not _bought() and t.user["balance"] == 5_000 + DAILY_REWARD
+
+    done = await press(t.bot, cards, t.member, t.guild, t.channel, f"scratch:1:{TODAY}:all")
+
+    assert _bought()
+    assert t.user["balance"] == 5_000 + DAILY_REWARD - DAILY_TICKET_PRICE
+    assert layout_text(done.view).splitlines()[-1].startswith("🎟️ Bought today's lottery ticket")
+    assert [cid.split(":")[0] for cid in button_ids(done.view)] == ["scratchbet"] * 3
+    assert len(t.channel.sent) == posted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("everywhere, spare, servers", [
+    (True, 2 * DAILY_TICKET_PRICE, [42, 43]),
+    (True, 2 * DAILY_TICKET_PRICE - 1, [42]),   # the second ticket would dip into the bet
+    (False, 2 * DAILY_TICKET_PRICE, [42]),
+])
+async def test_autoticket_follows_daily_tickets_into_other_servers(db, monkeypatch, everywhere, spare, servers):
+    t = await _autoticket_setup(monkeypatch, balance=spare)
+    t.user["daily_ticket_everywhere"] = everywhere
+    other = FakeGuild(gid=43, name="g43")
+    other.members.append(FakeMember(uid=1, display_name="player"))
+    _state.guild_settings["43"] = {"lottery_channel": 601}
+    t.bot.guilds = [t.guild, other]
+
+    await t.cog.on_raw_reaction_add(_payload(message_id=777, member=t.member))
+
+    cards, = _card_msgs(t.channel)
+    assert [gid for gid in (42, 43) if _bought(gid)] == servers
+    assert t.user["balance"] == spare + DAILY_REWARD - len(servers) * DAILY_TICKET_PRICE
+    assert ("🎟️ Also bought today's ticket in **g43**" in layout_text(cards.view)) is (43 in servers)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("block", [None, "level", "no lottery", "silenced there", "gambling thread"])
+async def test_autoticket_buys_only_where_the_button_could(db, monkeypatch, block):
+    t = await _autoticket_setup(monkeypatch, balance=5_000)
+    if block is None:
+        pass
+    elif block == "level":
+        monkeypatch.setattr("src.level_unlocks.is_locked_for",
+                            lambda cmd, uid, gid: 5 if cmd == "lottery" else None)
+    elif block == "no lottery":
+        del _state.guild_settings["42"]["lottery_channel"]
+    elif block == "silenced there":
+        monkeypatch.setattr("src.permissions.is_silenced", lambda uid, gid: True)
+    else:
+        monkeypatch.setitem(_state.gambling_threads, 500, {})
+
+    # Straight to the reveal: a silenced player's click never gets this far.
+    from src.gambling.scratch_day import get_day, open_cards
+    from src.gambling.scratchoff import reveal_cards
+    day = get_day(1, TODAY)
+    await reveal_cards(t.bot, t.member, t.channel, t.guild, day, open_cards(1, TODAY))
+
+    assert _bought() is (block is None)
+    assert t.user["balance"] == 5_000 - (0 if block else DAILY_TICKET_PRICE)
+    assert ("tickets" in day) is (block is None)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_autoticket_still_shows_the_cards(db, monkeypatch, caplog):
+    t = await _autoticket_setup(monkeypatch, balance=5_000)
+    monkeypatch.setattr(t.lottery, "purchase_daily_ticket", AsyncMock(side_effect=RuntimeError("db down")))
+
+    await t.cog.on_raw_reaction_add(_payload(message_id=777, member=t.member))
+
+    cards, = _card_msgs(t.channel)
+    assert t.user["scratch_used"] == 3 and t.user["balance"] == 5_000 + DAILY_REWARD
+    assert any(cid.startswith(TICKET) for cid in button_ids(cards.view))
+    assert "automatic ticket failed" in caplog.text
+
+
 @pytest.mark.asyncio
 async def test_reaction_flip_stakes_daily_reward_when_no_scratch_winnings(db, monkeypatch):
     """🪙 with zero scratchoff winnings still flips the daily reward — the
@@ -1141,7 +1296,9 @@ async def test_gear_opens_settings_without_claiming(db, monkeypatch):
     panel = channel.sent[-1]
     assert "Dailies Settings" in panel.embed.title
     select = panel.view.children[0]
-    assert [o.value for o in select.options] == ["daily instant|off", "daily property|on", "daily tickets|off"]
+    assert [o.value for o in select.options] == [
+        "daily instant|off", "daily property|on", "daily tickets|off", "daily autoticket|on",
+    ]
     # Taken back off, so clicking it again opens the panel again.
     claim.remove_reaction.assert_awaited_once_with(DAILIES_SETTINGS_EMOJI, member)
 

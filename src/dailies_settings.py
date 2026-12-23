@@ -40,8 +40,11 @@ SETTINGS = (
             "Property revenue joins the bet after your scratchoffs.",
             "Property revenue stays out of the bet after your scratchoffs."),
     Setting("daily tickets", "daily_ticket_everywhere", True, "🎟️", "Tickets in every server",
-            "The lottery ticket button buys in every server you're in, full price each.",
-            "The lottery ticket button buys only in the server you press it in."),
+            "A ticket bought under your scratchoffs is bought in every server you're in, full price each.",
+            "A ticket bought under your scratchoffs is bought only in that server."),
+    Setting("daily autoticket", "daily_ticket_auto", False, "🛒", "Buy the lottery ticket for me",
+            "Today's lottery ticket is bought for you once your scratchoffs are revealed.",
+            "You buy today's lottery ticket with the 🎟️ button under your scratchoffs."),
 )
 
 
