@@ -7,6 +7,8 @@ during the timeout window.
 """
 from __future__ import annotations
 
+import logging
+
 import discord
 from discord import ui
 
@@ -14,6 +16,20 @@ from src.helpers import emb, C_GREEN, C_GREY, C_GOLD, C_RED
 
 
 NOT_YOURS = "Not your purchase."
+
+log = logging.getLogger(__name__)
+
+
+async def acknowledge(interaction: discord.Interaction) -> None:
+    """Ack a press whose result is already recorded and whose view is
+    stopped. Discord answers 404 (code 10062) to an ack that reaches it past
+    its three-second window; the press was real, so the result stands. A
+    view left waiting instead would act on it only at its timeout."""
+    try:
+        await interaction.response.defer()
+    except discord.NotFound:
+        log.warning("interaction %s expired before its ack; the press still counts",
+                    getattr(interaction, "id", "?"))
 
 
 def price_changed(what: str, price: int) -> discord.Embed:
@@ -36,8 +52,8 @@ class _ConfirmView(ui.View):
             await interaction.response.send_message(self.not_yours, ephemeral=True)
             return
         self.value = True
-        await interaction.response.defer()
         self.stop()
+        await acknowledge(interaction)
 
     @ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction: discord.Interaction, button: ui.Button):
@@ -45,8 +61,8 @@ class _ConfirmView(ui.View):
             await interaction.response.send_message(self.not_yours, ephemeral=True)
             return
         self.value = False
-        await interaction.response.defer()
         self.stop()
+        await acknowledge(interaction)
 
 
 async def confirm_prompt(
@@ -118,8 +134,8 @@ class _ChoiceButton(ui.Button):
             await interaction.response.send_message(view.not_yours, ephemeral=True)
             return
         view.value = self.choice_value
-        await interaction.response.defer()
         view.stop()
+        await acknowledge(interaction)
 
 
 class _ChoiceCancel(ui.Button):
@@ -132,8 +148,8 @@ class _ChoiceCancel(ui.Button):
             await interaction.response.send_message(view.not_yours, ephemeral=True)
             return
         view.value = False
-        await interaction.response.defer()
         view.stop()
+        await acknowledge(interaction)
 
 
 async def confirm_choice(

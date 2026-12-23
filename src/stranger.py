@@ -15,9 +15,9 @@ insurance tier, so the lowest tier loses a little by gambling, every better
 one wins, and no cover loses more, whatever mix of rent and cash the player
 holds. Consumables, the campaign and jail count as zero coins.
 
-Everything here is pure; randomness comes through a passed-in `rng`. A
-visitor's result in the dailies channel goes through
-`keep_message_in_dailies_channel` (see AGENTS.md: Global events).
+Everything here is pure; randomness comes through a passed-in `rng`.
+src/visitors.py rolls an offer on the daily claim and plays it out (see
+AGENTS.md: Daily visitors).
 """
 from __future__ import annotations
 
@@ -106,11 +106,12 @@ def _live(rows: tuple[Row, ...]) -> tuple[Row, ...]:
 
 
 def stranger_offer(*, wallet: int, savings: int, rent: int, repair_bill: int = 0,
-                   campaign: bool = False) -> Offer | None:
+                   campaign: bool = False, consumables: bool = True) -> Offer | None:
     """Pay a price for one draw. `rent` is today's rent across the player's
     deeds, `repair_bill` the bill of the deed a damage row would hit (0 for
-    none), `campaign` whether a free campaign could improve a deed. Rows
-    with nothing to pay or take are left out; the others keep their weights.
+    none), `campaign` whether a free campaign could improve a deed,
+    `consumables` whether there is an item to hand over. Rows with nothing
+    to pay or take are left out; the others keep their weights.
     """
     w = STRANGER_WEIGHTS
     rows = _live((
@@ -119,7 +120,9 @@ def stranger_offer(*, wallet: int, savings: int, rent: int, repair_bill: int = 0
         Row("wallet_theft", w["wallet_theft"], loss=wallet * THEFT_PCT // 100, cover="personal"),
         Row("savings_theft", w["savings_theft"], loss=savings * THEFT_PCT // 100, cover="personal"),
         Row("damage", w["damage"], loss=repair_bill, cover="property"),
-    )) + (Row("consumable", w["consumable"]), Row("vanish", w["vanish"]))
+    )) + (Row("vanish", w["vanish"]),)
+    if consumables:
+        rows += (Row("consumable", w["consumable"]),)
     if campaign:
         rows += (Row("campaign", w["campaign"]),)
     price = _solve(rows)
@@ -141,14 +144,16 @@ def auditor_offer(*, wallet: int, savings: int) -> Offer | None:
     return Offer("auditor", rows, sure=sure)
 
 
-def briefcase_offer(*, wallet: int, savings: int) -> Offer | None:
+def briefcase_offer(*, wallet: int, savings: int, consumables: bool = True) -> Offer | None:
     """Return it for the reward (`sure`), or keep it and risk its owner."""
     w = BRIEFCASE_WEIGHTS
     cash = max(BRIEFCASE_MIN, (wallet + savings) * BRIEFCASE_PCT // 100)
     rows = _live((
         Row("cash", w["cash"], gain=cash),
         Row("wallet_theft", w["wallet_theft"], loss=wallet * BRIEFCASE_PCT // 100, cover="personal"),
-    )) + (Row("jail", w["jail"]), Row("consumable", w["consumable"]))
+    )) + (Row("jail", w["jail"]),)
+    if consumables:
+        rows += (Row("consumable", w["consumable"]),)
     sure = _solve(rows)
     if sure is None:
         return None

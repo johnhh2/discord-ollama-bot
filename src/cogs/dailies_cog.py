@@ -43,6 +43,7 @@ from src.permissions import is_silenced
 from src.streaks import bump_streak
 from src.reactions import seed_reactions
 from src.welcome_gifts import AcceptGiftButton, gift_embed, gift_view, note_gifts, owed_gift
+from src import visitors
 from src import global_events, state
 
 
@@ -414,6 +415,7 @@ class DailiesCog(commands.Cog):
         # reserve_claim: auto-repair leaves the claimed coins for the bet.
         claim = await claim_daily(member, reserve_claim=True)
         await play_scratchoffs(self.bot, member, channel, guild, claim=claim)
+        await visitors.greet(member, channel, guild)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):

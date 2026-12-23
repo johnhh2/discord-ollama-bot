@@ -332,6 +332,9 @@ class ScratchoffCog(commands.Cog):
         # Like the auto-daily this stands in for, not for other bots.
         claim = None if ctx.author.bot else await claim_daily(ctx.author, reserve_claim=True)
         await play_scratchoffs(ctx.bot, ctx.author, ctx.channel, ctx.guild, claim=claim)
+        if not ctx.author.bot:
+            from src import visitors
+            await visitors.greet(ctx.author, ctx.channel, ctx.guild)
 
     @commands.hybrid_command(name="streak",
                              description="Your scratchoff streak and how close you are to the Gamblers role",

@@ -43,6 +43,7 @@ def _economy_user_row(uid_str: str, u: dict) -> tuple:
         bool(u.get("returning_gift", False)),
         float(u.get("returning_gift_paid_at", 0.0) or 0.0),
         bool(u.get("new_player_gift", False)),
+        json.dumps(u["visitor"]) if u.get("visitor") else None,
     )
 
 
@@ -57,8 +58,8 @@ _ECONOMY_UPSERT_SQL = """INSERT INTO economy_users
      investigations_since_claim, arrests_since_claim, auto_repaired_since_claim,
      targeted_buy_days, insurance_claims, flip_side, scratch_day, daily_instant,
      daily_ticket_everywhere, returning_gift, returning_gift_paid_at,
-     new_player_gift)
-   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+     new_player_gift, visitor)
+   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
    ON DUPLICATE KEY UPDATE
      balance=VALUES(balance),
      last_daily=VALUES(last_daily),
@@ -95,7 +96,8 @@ _ECONOMY_UPSERT_SQL = """INSERT INTO economy_users
      daily_ticket_everywhere=VALUES(daily_ticket_everywhere),
      returning_gift=VALUES(returning_gift),
      returning_gift_paid_at=VALUES(returning_gift_paid_at),
-     new_player_gift=VALUES(new_player_gift)"""
+     new_player_gift=VALUES(new_player_gift),
+     visitor=VALUES(visitor)"""
 
 
 async def save_economy(uid: int = None):

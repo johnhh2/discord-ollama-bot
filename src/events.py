@@ -317,10 +317,12 @@ class DailyClaim(NamedTuple):
 async def _auto_daily(author, channel) -> tuple[int, int]:
     """`claim_daily`, announced in `channel`. Returns (total_awarded,
     property_portion), (0, 0) when the daily was already claimed today."""
+    from src import visitors
     claim = await claim_daily(author)
     if claim is None:
         return 0, 0
     await channel.send(embed=claim.embed, silent=True)
+    await visitors.greet(author, channel, getattr(channel, "guild", None))
     return claim.total, claim.prop_rev
 
 
@@ -333,6 +335,7 @@ async def claim_daily(author, *, reserve_claim: bool = False) -> "DailyClaim | N
     stake its bet buttons offer. They pass `reserve_claim` so auto-repair
     leaves the claimed coins for that stake.
     """
+    from src import visitors
     from src.global_events import ensure_rolled, rent_note
     from src.property_repair import claim_report
     from src.properties import bank_property_revenue
@@ -375,6 +378,8 @@ async def claim_daily(author, *, reserve_claim: bool = False) -> "DailyClaim | N
     # so it pays at most once per gameplay-day. Banks and stamps atomically;
     # rolls itself back if the balance write fails.
     prop_rev = await bank_property_revenue(uid)
+    # After the claim's coins, so the offer is built from what the player holds now.
+    visitors.roll(uid, getattr(getattr(author, "guild", None), "id", None))
     await save_economy(uid=uid)
     theft_str = await claim_report(uid, keep=DAILY_REWARD + prop_rev if reserve_claim else 0)
     greeting = f"Welcome, **{author.display_name}**! 🎉 Here are your first" if is_new else "Daily coins ready!"

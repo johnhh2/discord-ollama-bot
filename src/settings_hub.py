@@ -32,7 +32,7 @@ from src.features import FEATURES, feature_enabled
 from src.guild_config import get_guild_cfg
 from src.helpers import emb, C_BLUE, C_GREY
 from src.permissions import is_admin, is_global_admin
-from src import welcome_gifts
+from src import visitors, welcome_gifts
 from src.rate_curves import OFF, RATE_CURVES, active_curve, curve_status
 from src.settings_views import Field, FormModal, MAX_OPTIONS, _OwnedView
 
@@ -189,6 +189,9 @@ def _economy(*, global_admin: bool) -> list[Item]:
     ), Item(
         key="returning-gift", label="🎁 Returning player gift (global) — coins for players back after a long break",
         value=_on(back_on), method="settings_returning_gift", args=("off" if back_on else "on",),
+    ), Item(
+        key="visitors", label="🚪 Daily visitors (global) — a stranger, auditor or briefcase on some daily claims",
+        value=_on(visitors.enabled()), method="settings_visitors", args=("off" if visitors.enabled() else "on",),
     )]
 
 

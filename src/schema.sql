@@ -1926,3 +1926,10 @@ ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS returning_gift_paid_at DOUBLE
 -- press Accept Gift on the dailies channel. returning_gift_paid_at (0097) now
 -- records either gift's payment.
 ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS new_player_gift BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- ── 0099_visitor.sql ──
+-- 0099: daily visitors (src/visitors.py).
+-- visitor is the player's visitor record as JSON: the offer waiting for an
+-- answer (its amounts are fixed when it rolls), an unanswered one still to
+-- settle, and any rig for the next one.
+ALTER TABLE economy_users ADD COLUMN IF NOT EXISTS visitor TEXT NULL;

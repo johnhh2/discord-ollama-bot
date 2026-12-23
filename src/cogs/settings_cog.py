@@ -441,6 +441,26 @@ class SettingsCog(commands.Cog):
                 "on their dailies click.")
         await self._welcome_gift_setting(ctx, NEW, "🎁 New Player Gift", what, choice)
 
+    @cmd_settings.command(name="visitors", help="Switch the bot-wide daily visitors on or off (on by default)",
+                          usage="[on|off]")
+    @requires_perm
+    async def settings_visitors(self, ctx: commands.Context, choice: str = None):
+        from src import visitors
+        title = "🚪 Daily Visitors"
+        usage = f"`!{ctx.command.qualified_name} on|off`"
+        what = (f"About one daily claim in {visitors.VISITOR_ODDS} brings a visitor with a gamble and a safe "
+                "choice, where gambling is on. Applies in every server.")
+        if choice is None:
+            choice = await self._on_off_choice(ctx, title=title, what=what, current=visitors.enabled(), usage=usage)
+            if choice is None:
+                return
+        if choice.lower() not in ("on", "off"):
+            await ctx.send(embed=emb(title, f"Usage: {usage}\n\n{what}", C_GREY))
+            return
+        state.bot_settings[visitors.SETTING] = choice.lower()
+        await save_bot_settings()
+        await ctx.send(embed=emb(title, f"Daily visitors are **{choice.lower()}** in every server.", C_GREEN))
+
     @cmd_settings.command(name="returning-gift", help="Switch the bot-wide returning player gift on or off (on by default)",
                           usage="[on|off]")
     @requires_perm

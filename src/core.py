@@ -34,6 +34,7 @@ EXTENSIONS = [
     "src.cogs.bounty_cog",
     "src.cogs.settings_cog",
     "src.cogs.dailies_cog",
+    "src.cogs.visitors_cog",
     "src.cogs.moderation_cog",
     "src.cogs.admin_cog",
     "src.cogs.ai_cog",

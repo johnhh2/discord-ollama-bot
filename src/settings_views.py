@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import discord
 from discord import ui
 
+from src.confirm_view import acknowledge
 from src.helpers import emb, C_GOLD, C_GREEN, C_GREY
 
 PROMPT_TIMEOUT = 60.0
@@ -37,8 +38,8 @@ class _OwnedView(ui.View):
     async def finish(self, interaction: discord.Interaction, result, closed_as: str):
         self.result = result
         self.closed_as = closed_as
-        await interaction.response.defer()
         self.stop()
+        await acknowledge(interaction)
 
 
 class _CancelButton(ui.Button):
@@ -427,6 +428,48 @@ async def open_form(ctx, *, title: str, description: str, fields, button: str = 
     or None on Cancel / timeout."""
     view = _OwnedView(ctx.author.id, timeout)
     view.add_item(_FormButton(button, title, fields))
+    view.add_item(_CancelButton())
+    return await _run(ctx, view, title, description)
+
+
+@dataclass(frozen=True)
+class FormChoice:
+    """One button of `open_forms`. With `fields` it opens its own form;
+    without them the press is the answer."""
+    key: str
+    label: str
+    fields: tuple = ()
+    title: str = ""                            # the form's title; the label when empty
+    style: discord.ButtonStyle = discord.ButtonStyle.secondary
+    row: int = 0
+
+
+class _ChoiceFormButton(ui.Button):
+    def __init__(self, choice: FormChoice):
+        super().__init__(label=choice.label, style=choice.style, row=choice.row)
+        self.choice = choice
+
+    async def callback(self, interaction: discord.Interaction):
+        view, choice = self.view, self.choice
+        closed_as = f"✅ {choice.label}"
+        if not choice.fields:
+            await view.finish(interaction, (choice.key, {}), closed_as)
+            return
+
+        async def _submitted(submit: discord.Interaction, values: dict):
+            await view.finish(submit, (choice.key, values), closed_as)
+        await interaction.response.send_modal(
+            FormModal(choice.title or choice.label, choice.fields, on_submit=_submitted))
+
+
+async def open_forms(ctx, *, title: str, description: str, choices,
+                     timeout: float = PANEL_TIMEOUT) -> "tuple[str, dict] | None":
+    """One button per `FormChoice`, each asking only for what it needs.
+    Returns `(key, values)` for the one used (`values` is empty when it has
+    no fields), or None on Cancel / timeout."""
+    view = _OwnedView(ctx.author.id, timeout)
+    for choice in choices:
+        view.add_item(_ChoiceFormButton(choice))
     view.add_item(_CancelButton())
     return await _run(ctx, view, title, description)
 

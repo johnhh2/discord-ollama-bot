@@ -29,16 +29,23 @@ from src.config import (
     SLOT_MULT_3LEMON, SLOT_MULT_3CHERRY, SLOT_MULT_2CHERRY, SLOT_MULT_1CHERRY,
     SLOT_JACKPOT_BONUS_MIN_BET, SLOT_JACKPOT_BONUS_MAX_BET, SLOT_JACKPOT_BONUS_MAX_MULT,
 )
-from src import global_events, state
+from src import global_events, state, visitors
 from src.confirm_view import confirm_choice
 from src.forwarding import forward
-from src.settings_views import Field, open_form, pick_from_list
+from src.settings_views import Field, FormChoice, open_forms, pick_from_list
 
-# `!rig` subcommands as the form's game choices.
+# `!rig` subcommands, one button each on the bare `!rig` card.
 RIG_KINDS = (("🎰 Slots", "slots"), ("🪙 Flip", "flip"), ("🎫 Scratch", "scratch"), ("🦹 Steal", "steal"),
-             ("🌐 Global event", "event"))
-# Kinds that rig everyone: the form forwards them without a player or amount.
+             ("🌐 Global event", "event"), ("👤 Player event", "visitor"))
+# Kinds that rig everyone: their button asks for no player and no amount.
 RIG_EVERYONE = frozenset({"event"})
+# What each game's amount means, under its form's Amount field.
+RIG_AMOUNTS = {
+    "slots": "The win: 75 is the jackpot, then 15, 7, 4 or 3 times the bet. Empty = 75. cancel clears it.",
+    "flip": "How many flips in a row win. Empty = 1. cancel clears it.",
+    "scratch": "How many symbols match on one upcoming card, 1 to 4. Empty = 4. cancel clears it.",
+    "steal": "How many steal attempts succeed. Empty = 1. cancel clears it.",
+}
 
 # User ids already shown the sub-1,000 jackpot-bonus note. Deliberately
 # in-memory: the note repeats once per bot restart, not once ever.
@@ -404,23 +411,23 @@ class SlotsCog(commands.Cog):
             lines.append(f"🎫 {await name(uid)} — {n} symbol match on a random upcoming scratch")
         for uid, n in dict(state.rigged_steal).items():
             lines.append(f"🦹 {await name(uid)} — {n} steal {'success' if n == 1 else 'successes'}")
+        for uid_str in list(state.economy["users"]):
+            key = visitors.rigged(int(uid_str))
+            if key:
+                lines.append(f"👤 {await name(int(uid_str))} — {visitors.SCENARIOS[key].name} on their next daily")
         return lines
 
     async def _rig_form(self, ctx: commands.Context, *, kind: "str | None", target, qty: "str | None") -> None:
         """Ask for whatever `!rig [type] [player] [qty]` left out, then run the
-        typed subcommand. The form opens whenever the type or the player is
-        missing; given values arrive preselected."""
+        typed subcommand. One button per kind, each with its own form; a
+        given game is highlighted and given values arrive filled in."""
         active = await self._active_rig_lines(ctx)
         desc = [
-            "Pick a game and a player. The amount means something different per game; leave it empty for the default:",
-            "🎰 **Slots**: which win the next spin hits. 75 is the jackpot, then 15, 7, 4 or 3 times the bet. Default 75.",
-            "🪙 **Flip**: how many flips in a row win. Default 1.",
-            "🎫 **Scratch**: how many symbols match on one upcoming card, 1 to 4. Default 4.",
-            "🦹 **Steal**: how many steal attempts succeed. Default 1.",
-            "",
-            "Type `cancel` as the amount to clear that game's rig. `!unrig @user` clears all of them.",
-            "🌐 **Global event**: for everyone, so no player or amount. It asks today or tomorrow, then the "
-            "event. Typed: `!rig event <name|none|roll> <today|tomorrow>`.",
+            "Pick what to rig.",
+            "**A game** (🎰 🪙 🎫 🦹) asks for the player and an amount. `cancel` as the amount clears that "
+            "game's rig, and `!unrig @user` clears all of a player's.",
+            "🌐 **Global event** is for everyone, so it asks for no player: today or tomorrow, then the event.",
+            "👤 **Player event** sends one player a daily visitor, on their next daily or right now.",
         ]
         if active:
             desc += ["", "**Active riggings:**", *active]
@@ -432,28 +439,40 @@ class SlotsCog(commands.Cog):
                           f"{'none' if queued == global_events.NONE else global_events.label(queued)}")
         if events:
             desc += ["", *events]
-        values = await open_form(
-            ctx, title="🎰 Rig", description="\n".join(desc), button="Rig…",
-            fields=(
-                Field("kind", "Game", kind="choices", options=RIG_KINDS,
-                      defaults=(kind,) if kind else ()),
-                Field("user", "Player (not for Global event)", kind="users", required=False,
-                      defaults=(target.id,) if target is not None else ()),
-                Field("qty", "Amount (optional)", required=False, max_length=6, default=qty,
-                      placeholder="Empty = default, or cancel",
-                      description="Slots: 75, 15, 7, 4 or 3. Flip, Steal: how many. Scratch: symbols, 1 to 4."),
-            ),
-        )
-        if not values or not values.get("kind"):
+        player = Field("user", "Player", kind="users", defaults=(target.id,) if target is not None else ())
+        choices = []
+        for label, key in RIG_KINDS:
+            style = discord.ButtonStyle.primary if key == kind else discord.ButtonStyle.secondary
+            if key in RIG_EVERYONE:
+                choices.append(FormChoice(key, label, row=1))
+            elif key == "visitor":
+                choices.append(FormChoice(key, label, title="Rig a player event", row=1, style=style, fields=(
+                    player,
+                    Field("visitor", "Visitor", kind="choices", options=(
+                        *((f"{s.emoji} {s.name}", s.key) for s in visitors.SCENARIOS.values()),
+                        ("Clear this player's rig", "cancel"))),
+                    Field("when", "When", kind="choices", defaults=("next",), options=(
+                        ("On their next daily claim", "next"), ("Right now, in this channel", "now"))),
+                )))
+            else:
+                choices.append(FormChoice(key, label, title=f"Rig {label}", style=style,
+                                          fields=(player, self._rig_amount_field(key, qty if key == kind else None))))
+        picked = await open_forms(ctx, title="🎰 Rig", description="\n".join(desc), choices=choices)
+        if picked is None:
             return
-        kind = values["kind"][0]
+        kind, values = picked
         if kind in RIG_EVERYONE:
             await forward(ctx, self.cmd_rig.get_command(kind), cog=self)
             return
-        if not values.get("user"):
-            label = next(lbl for lbl, key in RIG_KINDS if key == kind)
-            await ctx.send(embed=emb("❌ Rig", f"{label} needs a player. Run `!rig` again and pick one.", C_RED))
-            return
+        await self._rig_player(ctx, kind, values)
+
+    @staticmethod
+    def _rig_amount_field(kind: str, qty: "str | None") -> Field:
+        return Field("qty", "Amount (optional)", required=False, max_length=6, default=qty,
+                     placeholder="Empty = default, or cancel", description=RIG_AMOUNTS[kind])
+
+    async def _rig_player(self, ctx: commands.Context, kind: str, values: dict) -> None:
+        """Run `!rig <kind> <player> [args]` from a submitted player form."""
         uid = int(values["user"][0])
         user = (await fetch_member(ctx.guild, uid) if ctx.guild else None) or self.bot.get_user(uid)
         if user is None:
@@ -462,9 +481,11 @@ class SlotsCog(commands.Cog):
             except discord.HTTPException:
                 await ctx.send(embed=emb("❌ Rig", "Couldn't find that player.", C_RED))
                 return
-        command = self.cmd_rig.get_command(values["kind"][0])
-        args = (values["qty"],) if values.get("qty") else ()
-        await forward(ctx, command, user, *args, cog=self)
+        if kind == "visitor":
+            args = (values["visitor"][0], values["when"][0])
+        else:
+            args = (values["qty"],) if values.get("qty") else ()
+        await forward(ctx, self.cmd_rig.get_command(kind), user, *args, cog=self)
 
     # Maps multiplier number → (symbol, label)
     SLOT_RIG_SYMBOLS = {
@@ -648,7 +669,8 @@ class SlotsCog(commands.Cog):
                 return
         today = when == "today"
         if name is None:
-            options = [(global_events.label(e.key), e.key) for e in global_events.EVENTS.values() if e.live]
+            options = [(global_events.label(e.key), e.key) for e in global_events.EVENTS.values()
+                       if global_events.can_run(e)]
             options.append(("No event (a quiet day)", "none"))
             if not today:
                 options.append(("Roll as usual", "roll"))
@@ -686,11 +708,12 @@ class SlotsCog(commands.Cog):
             return
         event = global_events.find(name)
         if event is None:
-            names = ", ".join(f"`{e.key}`" for e in global_events.EVENTS.values() if e.live)
+            names = ", ".join(f"`{e.key}`" for e in global_events.EVENTS.values() if global_events.can_run(e))
             await ctx.send(embed=emb("❌ Unknown Event", f"Events: {names}, `none` or `roll`.", C_RED))
             return
-        if not event.live:
-            await ctx.send(embed=emb("❌ Not Available", f"{global_events.label(event.key)} has no effect yet, "
+        why_not = global_events.why_not(event)
+        if why_not:
+            await ctx.send(embed=emb("❌ Not Available", f"{global_events.label(event.key)} {why_not}, "
                                      "so it can't run.", C_RED))
             return
         if today:
@@ -702,6 +725,65 @@ class SlotsCog(commands.Cog):
             body = (f"Tomorrow's event will be **{global_events.label(event.key)}** for everyone, from "
                     f"<t:{reset}:f>: {event.body}\nThe dailies channels post it at that reset.")
         await ctx.send(embed=emb("🌐 Global Event Rigged", body, C_GOLD))
+
+    @cmd_rig.command(name="visitor", hidden=True,
+                     help="Send one player a daily visitor, on their next daily claim or right now",
+                     usage="[player] [stranger|auditor|briefcase|cancel] [next|now]")
+    async def cmd_rig_visitor(self, ctx: commands.Context, target: Optional[GlobalUser] = None,
+                              visitor: str = None, when: str = None):
+        """Hidden admin-only command: the player event. `next` waits for the
+        player's next daily claim (set even while visitors are switched off);
+        `now` posts it here, replacing any visitor they have."""
+        if target is None:
+            await self._rig_form(ctx, kind="visitor", target=None, qty=None)
+            return
+        uid, name = target.id, target.display_name
+        await _ensure_user(uid)
+        if visitor is None:
+            picked = await pick_from_list(
+                ctx, title="👤 Rig Player Event", multi=False,
+                description=f"Pick the visitor **{name}** gets.",
+                options=[*((f"{s.emoji} {s.name}", s.key) for s in visitors.SCENARIOS.values()),
+                         ("Clear this player's rig", "cancel")])
+            if not picked:
+                return
+            visitor = picked[0]
+        word = visitor.lower()
+        if word in ("cancel", "clear", "none", "off"):
+            had = visitors.rigged(uid) is not None
+            visitors.set_rig(uid, None)
+            await save_economy(uid=uid)
+            await ctx.send(embed=emb("👤 Rig Cancelled" if had else "👤 Not Rigged",
+                                     f"**{name}** has no visitor rigged.", C_GOLD if had else C_RED))
+            return
+        scenario = next((s for s in visitors.SCENARIOS.values() if word in (s.key, s.name.lower())), None)
+        if scenario is None:
+            await ctx.send(embed=emb("❌ Unknown Visitor",
+                                     "Visitors: " + ", ".join(f"`{k}`" for k in visitors.SCENARIOS) + ", or `cancel`.",
+                                     C_RED))
+            return
+        if when is None:
+            when = await confirm_choice(
+                ctx, title="👤 Rig Player Event", payer=ctx.author,
+                description=f"**Next daily** brings {scenario.name} to **{name}** with their next daily claim.\n"
+                            "**Right now** posts it in this channel, replacing any visitor they have.",
+                choices=[{"label": "Next daily", "value": "next", "default": True},
+                         {"label": "Right now", "value": "now"}],
+            )
+            if when is None:
+                return
+        if when.lower() in ("now", "today"):
+            if not await visitors.send_now(target, ctx.channel, ctx.guild, scenario.key):
+                await ctx.send(embed=emb("❌ No Offer", f"**{name}** holds too little for {scenario.name} "
+                                         "to make an offer.", C_RED))
+            return
+        if when.lower() not in ("next", "daily", "tomorrow"):
+            await ctx.send(embed=emb("❌ Rig", "When is `next` (their next daily claim) or `now`.", C_RED))
+            return
+        visitors.set_rig(uid, scenario.key)
+        await save_economy(uid=uid)
+        await ctx.send(embed=emb("👤 Player Event Rigged",
+                                 f"**{name}**'s next daily claim brings **{scenario.emoji} {scenario.name}**.", C_GOLD))
 
     @commands.command(name="unrig", hidden=True)
     async def cmd_unrig(self, ctx: commands.Context, target: Optional[GlobalUser] = None):
@@ -724,6 +806,10 @@ class SlotsCog(commands.Cog):
         if state.rigged_steal.pop(uid, None) is not None:
             await save_rigged_steal()
             cleared.append("🦹 steal")
+        if visitors.rigged(uid) is not None:
+            visitors.set_rig(uid, None)
+            await save_economy(uid=uid)
+            cleared.append("👤 visitor")
 
         if cleared:
             await ctx.send(embed=emb(

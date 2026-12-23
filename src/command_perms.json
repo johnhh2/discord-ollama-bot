@@ -90,6 +90,8 @@
   "settings interest": {"tier": "global_admin", "hidden": true},
   "settings new-player-gift": {"tier": "global_admin", "hidden": true},
   "settings returning-gift": {"tier": "global_admin", "hidden": true},
+  "settings visitors": {"tier": "global_admin", "hidden": true},
+  "visitor": {"tier": "everyone", "hidden": false},
   "settings minecraft-channel": {"tier": "server_admin", "hidden": false},
   "settings channel minecraft": {"tier": "server_admin", "hidden": false},
   "settings channel game-servers": {"tier": "server_admin", "hidden": false},

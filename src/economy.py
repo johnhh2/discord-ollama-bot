@@ -430,7 +430,18 @@ async def renew_insurance_subs(uid: int) -> tuple[int, int]:
     return charged, lapsed
 
 
-async def insurance_refund(uid: int, loss: int, *, guild_id: int | None = None, holder_name: str | None = None) -> int:
+def lower_insurance_tier(a: str | None, b: str | None, kind: str = "personal") -> str | None:
+    """Whichever of two tiers of one type covers less; None (no cover) is the least."""
+    from src.config import INSURANCE_TYPES
+    if a is None or b is None:
+        return None
+    names = list(INSURANCE_TYPES[kind]["tiers"])  # cheapest to dearest
+    default = INSURANCE_TYPES[kind]["default"]
+    return min(a, b, key=lambda tier: names.index(tier if tier in names else default))
+
+
+async def insurance_refund(uid: int, loss: int, *, guild_id: int | None = None, holder_name: str | None = None,
+                           tier_cap: str | None = None) -> int:
     """Pay the personal-insured share of a crime loss back into `uid`'s wallet.
 
     The refund is the tier's refund_pct of `loss`, capped at the tier's
@@ -438,13 +449,18 @@ async def insurance_refund(uid: int, loss: int, *, guild_id: int | None = None, 
     is no daily or lifetime cap. The coins are minted by the "insurance
     company": the thief keeps the full take. Each refund is logged for the
     claims surcharge on later premiums. Returns the amount refunded (0 when
-    uninsured or expired)."""
+    uninsured or expired). `tier_cap` refunds at no better than that tier:
+    a visitor's loss is covered as the player was when the offer rolled."""
     if loss <= 0:
         return 0
     entry = state.insurance.get(int(uid))
     if not entry or entry.get("expires_at", 0) <= time.time():
         return 0
-    info = insurance_tier_info(entry.get("tier"))
+    tier = entry.get("tier")
+    if tier_cap is not None:
+        from src.config import INSURANCE_TYPES
+        tier = lower_insurance_tier(tier or INSURANCE_TYPES["personal"]["default"], tier_cap)
+    info = insurance_tier_info(tier)
     refund = min(int(loss) * int(info["refund_pct"]) // 100, int(info["refund_cap"]))
     if refund <= 0:
         return 0

@@ -55,18 +55,33 @@ EVENTS: dict[str, GlobalEvent] = {e.key: e for e in (
                 f"Every artifact is **{SALE_PCT}% off** today."),
     GlobalEvent("upgrade_sale", "Renovation Sale", "🔨", 10, "assets",
                 f"Every property upgrade is **{SALE_PCT}% off** today."),
-    # Every player who claims their daily gets a visitor (src/stranger.py).
-    # Live once the visitors are wired into the daily claim.
-    GlobalEvent("visitors", "Visitor Day", "🚪", 20, "economy",
-                "Everyone who claims their daily today gets a visitor.", live=False),
+    GlobalEvent("visitors", "Visitor Day", "🚪", 20, "gambling",
+                "Everyone who claims their daily today gets a visitor."),
 )}
+
+
+def why_not(event: GlobalEvent) -> str | None:
+    """Why the event can't run right now, as the tail of "<event> …", or None.
+    An event whose effect is switched off is as absent as one not built:
+    announcing it would promise what nobody gets."""
+    if not event.live:
+        return "has no effect yet"
+    if event.key == "visitors":
+        from src import visitors  # at call time: visitors imports this module
+        if not visitors.enabled():
+            return "needs the daily visitors switched on (`!settings visitors on`)"
+    return None
+
+
+def can_run(event: GlobalEvent) -> bool:
+    return why_not(event) is None
 
 
 def roll(rng=random) -> str | None:
     """Today's event key, or None for a quiet day."""
     if rng.random() >= 1 / EVENT_DAY_ODDS:
         return None
-    live = [e for e in EVENTS.values() if e.live]
+    live = [e for e in EVENTS.values() if can_run(e)]
     return rng.choices([e.key for e in live], weights=[e.weight for e in live])[0]
 
 
@@ -85,7 +100,7 @@ def current(now: float | None = None) -> GlobalEvent | None:
     if not rolled_for(now):
         return None
     event = EVENTS.get(state.bot_settings.get(EVENT_KEY, NONE))
-    return event if event is not None and event.live else None
+    return event if event is not None and can_run(event) else None
 
 
 def active(key: str, now: float | None = None) -> bool:
@@ -126,15 +141,15 @@ def _take_queued(day: str) -> str | None:
     if day_text != day:
         logging.warning("[global_events] dropped %s rigged for day %s: rolling day %s", key, day_text, day)
         return None
-    if key == NONE or (key in EVENTS and EVENTS[key].live):
+    if key == NONE or (key in EVENTS and can_run(EVENTS[key])):
         return key
     logging.warning("[global_events] dropped %s rigged for day %s: it can't run", key, day)
     return None
 
 
 def _check_live(key: str | None) -> None:
-    if key is not None and not EVENTS[key].live:
-        raise ValueError(f"{key} isn't live")
+    if key is not None and not can_run(EVENTS[key]):
+        raise ValueError(f"{key} {why_not(EVENTS[key])}")
 
 
 async def set_today(key: str | None) -> GlobalEvent | None:
@@ -202,6 +217,11 @@ def crime_chance(chance: float, cap: float = 1.0) -> float:
     if not active("crime_wave"):
         return chance
     return min(cap, chance * (100 + CRIME_WAVE_PCT) / 100)
+
+
+def visitor_day(now: float | None = None) -> bool:
+    """Whether every daily claim brings a visitor today (src/visitors.py)."""
+    return active("visitors", now)
 
 
 def sale_price(key: str, cost: int) -> int:

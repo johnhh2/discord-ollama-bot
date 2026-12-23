@@ -99,7 +99,8 @@ TABLES: dict[str, Table] = {
          "arrests_since_claim", "auto_repaired_since_claim", "targeted_buy_days",
          "insurance_claims", "flip_side", "scratch_day", "daily_instant", "daily_ticket_everywhere",
          "returning_gift", "returning_gift_paid_at", "new_player_gift"),
-        hidden={"jail_reason": "free text, sometimes admin-written"},
+        hidden={"jail_reason": "free text, sometimes admin-written",
+                "visitor": "carries the scenario an admin rigged, like the rigged_* tables"},
     ),
     "feature_request_watchers": Table(("message_id", "user_id", "created_at")),
     "feature_requests": Table(

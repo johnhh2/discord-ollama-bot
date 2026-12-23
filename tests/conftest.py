@@ -73,6 +73,10 @@ def reset_bot_state(monkeypatch):
     _state.bot_settings[_global_events.EVENT_KEY] = _global_events.NONE
     _state.bot_settings.pop(_global_events.NEXT_KEY, None)
     monkeypatch.setattr(_global_events, "_unsaved", False)
+    # And no daily visitors, which would follow one claim in VISITOR_ODDS with a prompt.
+    # tests/test_visitors.py switches them back on.
+    import src.visitors as _visitors
+    _state.bot_settings[_visitors.SETTING] = "off"
 
     # Reset per-test state that newer tests mutate. Existing tests don't touch
     # these (or set them to fresh values themselves), so this is additive-safe.
@@ -331,7 +335,7 @@ def reset_bot_state(monkeypatch):
     import src.cogs.announce_cog as _announce_cog_mod
     monkeypatch.setattr(_announce_cog_mod, "open_form", _dismissed)  # `!announce` with a piece missing
     import src.gambling.slots as _slots_mod
-    monkeypatch.setattr(_slots_mod, "open_form", _dismissed)  # `!rig` without a game or player
+    monkeypatch.setattr(_slots_mod, "open_forms", _dismissed)  # `!rig` without a game or player
     monkeypatch.setattr(_slots_mod, "confirm_choice", _dismissed)  # `!rig event` without today/tomorrow
     import src.cogs.counter_cog as _counter_cog_mod
     for _prompt in ("open_form", "pick_from_list", "pick_users"):  # bare `!counter add|remove|addperm|removeperm`

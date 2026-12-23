@@ -54,6 +54,7 @@ from src.crime_view import CrimeView
 from src.wallet_view import WalletView
 from src.reactions import seed_reactions
 from src.welcome_gifts import note_gifts
+from src import visitors
 from src import global_events
 from src import idlerpg
 from src import state
@@ -530,6 +531,7 @@ class EconomyCog(commands.Cog):
         # the highest_balance record offer below sees the full new balance.
         prop_rev = await bank_property_revenue(uid)
         await add_balance(uid, DAILY_REWARD, guild_id=gid, holder_name=ctx.author.display_name)
+        visitors.roll(uid, gid)  # after the claim's coins, like claim_daily
         await save_economy(uid=uid)
         theft_str = await claim_report(uid)
         prop_str = f" + **{prop_rev:,} 🪙** property revenue{global_events.rent_note()}" if prop_rev else ""
@@ -539,6 +541,7 @@ class EconomyCog(commands.Cog):
             "coverage lapsed those days." if ins_lapsed else ""
         )
         await ctx.send(embed=emb("🪙 Daily Reward", f"**{ctx.author.display_name}** claimed **+{DAILY_REWARD:,} 🪙**{prop_str}! Balance: **{await get_balance(uid):,} 🪙**{ins_str}{lapse_str}{theft_str}", C_GREEN))
+        await visitors.greet(ctx.author, ctx.channel, ctx.guild)
 
     async def _set_daily_flag(self, ctx, setting: "str | None", key: str, default: bool) -> "bool | None":
         """Set the invoker's `key` to on/off, or flip it when nothing was

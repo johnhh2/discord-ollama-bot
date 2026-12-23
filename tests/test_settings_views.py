@@ -363,3 +363,40 @@ async def test_setprompt_form_sets_and_an_emptied_form_clears(monkeypatch):
     _returns(monkeypatch, "open_form", {"prompt": ""})
     await cog.cmd_setprompt.callback(cog, ctx)
     assert ctx.channel.id not in _state.channel_prompts and ctx.sent_embeds[-1].title == "⚙️ Prompt Cleared"
+
+
+# ── open_forms: a button per choice ──────────────────────────────────────────
+
+async def _open_forms_view(choices):
+    from src.settings_views import open_forms
+    ctx = FakeCtx(author=FakeMember(1), guild=FakeGuild(gid=42))
+    task = asyncio.ensure_future(open_forms(ctx, title="t", description="d", choices=choices))
+    await asyncio.sleep(0)
+    return task, ctx.sent_views[-1]
+
+
+async def test_open_forms_answers_a_press_without_fields_with_its_key():
+    from src.settings_views import Field, FormChoice
+    task, view = await _open_forms_view([
+        FormChoice("game", "Game", fields=(Field("qty", "Amount"),)), FormChoice("event", "Event", row=1)])
+    assert [b.label for b in view.children] == ["Game", "Event", "Cancel"]
+
+    await next(b for b in view.children if b.label == "Event").callback(_interaction())
+
+    assert await asyncio.wait_for(task, timeout=1) == ("event", {})
+
+
+async def test_open_forms_opens_the_pressed_choices_own_form():
+    from src.settings_views import Field, FormChoice
+    task, view = await _open_forms_view([
+        FormChoice("game", "Game", fields=(Field("qty", "Amount"),)), FormChoice("event", "Event", row=1)])
+    press = _interaction()
+    press.response.send_modal = AsyncMock()
+
+    await next(b for b in view.children if b.label == "Game").callback(press)
+    modal = press.response.send_modal.await_args.args[0]
+    assert list(modal._inputs) == ["qty"]
+    modal._inputs["qty"]._value = "5"
+    await modal.on_submit(_interaction())
+
+    assert await asyncio.wait_for(task, timeout=1) == ("game", {"qty": "5"})

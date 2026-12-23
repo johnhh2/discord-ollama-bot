@@ -60,11 +60,18 @@ def test_one_day_in_event_day_odds_has_an_event():
     assert share == pytest.approx(1 / ge.EVENT_DAY_ODDS, abs=0.01)
 
 
-def test_the_roll_never_picks_an_event_that_isnt_live():
+def _retire(monkeypatch, key: str):
+    """Take an event out of the roll, as `live=False` does in the catalog."""
+    event = ge.EVENTS[key]
+    monkeypatch.setitem(ge.EVENTS, key, event.__class__(**{**event.__dict__, "live": False}))
+
+
+def test_the_roll_never_picks_an_event_that_isnt_live(monkeypatch):
+    _retire(monkeypatch, "visitors")
     assert not ge.EVENTS["visitors"].live
     rng = random.Random(3)
     picked = {ge.roll(rng) for _ in range(20_000)} - {None}
-    assert picked == {e.key for e in ge.EVENTS.values() if e.live}
+    assert picked == {e.key for e in ge.EVENTS.values() if ge.can_run(e)}
 
 
 def test_sales_are_rare():
@@ -381,7 +388,8 @@ async def test_rig_event_none_makes_a_quiet_day(db):
     assert ge.rolled_for() and ge.current() is None
 
 
-async def test_rig_event_refuses_unknown_and_not_live_events(db):
+async def test_rig_event_refuses_unknown_and_not_live_events(db, monkeypatch):
+    _retire(monkeypatch, "visitors")
     _set_event("surge")
     ctx = await _rig(name="meteor shower today")
     assert "Unknown" in ctx.sent_embeds[-1].title
@@ -410,7 +418,7 @@ async def test_bare_rig_event_asks_the_day_then_picks_from_the_live_events(db, m
     monkeypatch.setattr("src.gambling.slots.pick_from_list", _pick)
     _answer_day(monkeypatch, when)
     await _rig()
-    assert seen["options"] == [e.key for e in ge.EVENTS.values() if e.live] + ["none"] + extra
+    assert seen["options"] == [e.key for e in ge.EVENTS.values() if ge.can_run(e)] + ["none"] + extra
     assert ge.active("artifact_sale") == (when == "today")
     assert ge.queued() == (None if when == "today" else "artifact_sale")
 
@@ -480,8 +488,7 @@ async def test_a_rig_made_before_todays_roll_survives_it(db):
 
 async def test_a_rigged_event_retired_by_its_day_rolls_as_usual(db, monkeypatch):
     await ge.set_tomorrow("surge")
-    monkeypatch.setitem(ge.EVENTS, "surge", ge.EVENTS["surge"].__class__(
-        **{**ge.EVENTS["surge"].__dict__, "live": False}))
+    _retire(monkeypatch, "surge")
     assert (await ge.ensure_rolled(time.time() + DAY, rng=_ROLLS_CRIME)).key == "crime_wave"
 
 
@@ -512,19 +519,20 @@ async def test_tomorrows_rig_survives_a_restart_and_roll_clears_its_row(db, monk
     assert await _read_bot_setting(ge.NEXT_KEY) is None
 
 
-async def test_set_tomorrow_refuses_an_event_that_isnt_live(db):
+async def test_set_tomorrow_refuses_an_event_that_isnt_live(db, monkeypatch):
+    _retire(monkeypatch, "visitors")
     with pytest.raises(ValueError):
         await ge.set_tomorrow("visitors")
     assert ge.queued() is None
 
 
-async def _submit_rig_form(monkeypatch, values):
+async def _submit_rig_form(monkeypatch, picked):
     from src.gambling.slots import SlotsCog
     from tests.test_money_flows import _StubBot as _MoneyBot
 
     async def _form(ctx, **kwargs):
-        return values
-    monkeypatch.setattr("src.gambling.slots.open_form", _form)
+        return picked
+    monkeypatch.setattr("src.gambling.slots.open_forms", _form)
     cog = SlotsCog(bot=_MoneyBot())
     ctx = _rig_ctx()
     await cog.cmd_rig.callback(cog, ctx)                      # bare `!rig`
@@ -537,14 +545,8 @@ async def test_bare_rig_offers_the_global_event_without_a_player(db, monkeypatch
     async def _pick(ctx, **kwargs):
         return ["crime_wave"]
     monkeypatch.setattr("src.gambling.slots.pick_from_list", _pick)
-    await _submit_rig_form(monkeypatch, {"kind": ["event"], "user": [], "qty": ""})
+    await _submit_rig_form(monkeypatch, ("event", {}))
     assert ge.queued() == "crime_wave"
-
-
-async def test_a_player_rig_from_the_form_still_needs_a_player(db, monkeypatch):
-    ctx = await _submit_rig_form(monkeypatch, {"kind": ["slots"], "user": [], "qty": ""})
-    assert "needs a player" in ctx.sent_embeds[-1].description
-    assert not _state.rigged_slots
 
 
 async def test_the_rig_form_shows_tomorrows_rig(db, monkeypatch):
@@ -554,7 +556,7 @@ async def test_the_rig_form_shows_tomorrows_rig(db, monkeypatch):
 
     async def _form(ctx, *, description, **kwargs):
         seen["description"] = description
-    monkeypatch.setattr("src.gambling.slots.open_form", _form)
+    monkeypatch.setattr("src.gambling.slots.open_forms", _form)
     await ge.set_tomorrow("crime_wave")
     cog = SlotsCog(bot=_MoneyBot())
     await cog._rig_form(_rig_ctx(), kind=None, target=None, qty=None)
@@ -581,7 +583,8 @@ async def test_a_rigged_event_replaces_the_announcement(db, monkeypatch):
     assert cfg["dailies_keep_ids"] == [channel.sent[-1].id]
 
 
-async def test_set_today_refuses_an_event_that_isnt_live(db):
+async def test_set_today_refuses_an_event_that_isnt_live(db, monkeypatch):
+    _retire(monkeypatch, "visitors")
     _set_event("surge")
     with pytest.raises(ValueError):
         await ge.set_today("visitors")

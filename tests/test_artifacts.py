@@ -115,8 +115,8 @@ async def test_buy_artifact_deducts_and_persists(db):
 async def test_acquired_at_survives_reload(db):
     """init_db_state reads the acquisition time back; a pre-0067 row (NULL)
     simply has none."""
+    from src.persistence import init_db_state
     from src.persistence.artifacts import save_user_artifact
-    from src.persistence.init import init_db_state
     await save_user_artifact(7010, BLANK_ART_ID, 1, 1_800_000_000.0)
     await save_user_artifact(7011, BLANK_ART_ID, 1)            # legacy row
     # A quantity re-save never moves the acquisition time.

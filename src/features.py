@@ -97,7 +97,7 @@ COMMAND_FEATURES: dict[str, tuple[str, ...]] = {
     "flip": ("gambling",), "slots": ("gambling",), "slotsrewards": ("gambling",),
     "scratches": ("gambling",), "streak": ("gambling",),
     "scratchoffrewards": ("gambling",), "blackjack": ("gambling",), "session": ("gambling",),
-    "gambler-role": ("gambling",), "rig": ("gambling",), "unrig": ("gambling",),
+    "gambler-role": ("gambling",), "rig": ("gambling",), "unrig": ("gambling",), "visitor": ("gambling",),
     "rig event": ("economy",),  # bot-wide economy effects, not a gambling rig
     "lottery": ("gambling",), "graph gambling": ("gambling",),
     # savings
