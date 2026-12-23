@@ -19,6 +19,7 @@ from src.persistence import (
 from src.config import (
     BLACKJACK_NATURAL_MULT,
 )
+from src.spending import offer_savings
 from src import state
 
 
@@ -277,6 +278,16 @@ async def blackjack_double(author, channel, guild) -> None:
         ), silent=True)
         return
     amount = game["amount"]
+    if not await offer_savings(channel, uid, amount):
+        if _playable_game(uid) is game and can_double(game):
+            # The press took the hand's buttons down; put them back.
+            await _send_turn(author, channel, guild, game, build_blackjack_display(
+                game["player_hand"], game["dealer_hand"], hand_value(game["player_hand"]),
+                hide_dealer=True, username=author.display_name,
+            ))
+        return
+    if _playable_game(uid) is not game or not can_double(game):
+        return  # hit, stood or stopped while the prompt was up
     # Lock the hand while the second bet is charged: shop_charge yields, and
     # a hit, stand, or second double landing in that window would settle or
     # grow a hand whose stake is about to change. Same flag as the deal —
@@ -410,6 +421,9 @@ class BlackjackCog(commands.Cog):
             return
         amount = await parse_amount(ctx, amount)
         if amount is None:
+            return
+        # Before the gate below, not after: the claim follows it with no await.
+        if uid not in state.active_blackjack_games and not await offer_savings(ctx, uid, amount):
             return
         if uid in state.active_blackjack_games:
             await ctx.send(embed=emb(

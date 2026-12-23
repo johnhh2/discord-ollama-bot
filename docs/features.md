@@ -29,7 +29,7 @@ PvP takes SAN or UCI moves, with board rendering, threat analysis (`!chessthreat
 
 ## Economy and casino
 
-- `!daily` rewards with streaks, resetting at 5am Central. `!savings` earns compounding interest; `!pay` sends coins; `!graph` charts balance history.
+- `!daily` rewards with streaks, resetting at 5am Central. `!savings` earns compounding interest, and a price your wallet can't cover offers to take the rest from it; `!pay` sends coins; `!graph` charts balance history.
 - **Real estate (`!assets`).** Each property is a unique deed shared across every server. More are released at the daily reset as the economy grows. Deeds pay a share of their price each day, banked with your daily claim, and can be sold to other players, given away (`!give <property> @user`, which asks you to confirm), upgraded, and renamed. A deed's upgrades and name go with it. Where gambling is on, a risky marketing campaign re-rolls a deed's revenue up or down; it stays with the owner and is lost when the deed is sold or given away. A lowball listing gets an instant bank buyback offer.
 - **Casino.** `!slots` with a progressive jackpot, `!blackjack`, `!flip`, `!scratches`, and a monthly `!lottery` drawn on the 1st. Each player gets one lottery ticket per server per day, from the button under their scratchoffs or `!lottery`; beating a chess bot rated 600+ earns free tickets.
 - **Gambling threads.** `!session` opens a thread off the game channel where anyone can play `!slots`, `!flip`, `!scratches`, `!blackjack` and `!race`. The thread renames itself after the biggest winner (or biggest loser), at most once every few minutes because Discord rate-limits renames. The owner or an admin closes it with `!stop`.

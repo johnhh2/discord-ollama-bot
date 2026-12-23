@@ -445,6 +445,12 @@ def _effect_expired(data: dict) -> bool:
     return exp is not None and exp <= _t.time()
 
 
+def is_wallet_share(value: str) -> bool:
+    """An amount given as a share of the wallet: `50%`, or `all` for 100%."""
+    word = value.strip().lower()
+    return word == "all" or word.endswith("%")
+
+
 async def parse_amount(
     ctx: commands.Context, value: str, min_val: int = 1,
     error_msg: str = "Please provide a positive whole number amount."
@@ -453,13 +459,19 @@ async def parse_amount(
 
     Accepts plain integers, a `k`/`m` suffix shorthand (`2.5k` → 2500), or
     percentage strings like '50%', which resolve to that percentage of the
-    caller's current balance.
+    caller's wallet; `all` is 100%. A share never counts savings, and the
+    command then won't offer them either.
     """
     from src.economy import get_balance
+    from src.spending import keep_to_wallet
 
     resolved = value.strip()
 
-    if resolved.endswith("%"):
+    if is_wallet_share(resolved):
+        if resolved.lower() == "all":
+            resolved = "100%"
+        keep_to_wallet(ctx.author.id)
+        min_val = max(min_val, 1)  # a share of an empty wallet isn't a free game
         try:
             pct = float(resolved[:-1])
             if not (0 < pct <= 100):
@@ -764,11 +776,15 @@ async def toggle_member_role(
 async def shop_charge(
     ctx: commands.Context, uid: int, cost: int, cost_label: str = None
 ) -> bool:
-    """Check and deduct *cost* coins for a shop action. Returns True if the user can proceed."""
-    from src.economy import deduct_balance, get_balance
+    """Check and deduct *cost* coins for a shop action. Returns True if the user can proceed.
+
+    Never asks about savings: callers hold claims by now, so they ask first
+    (`confirm_purchase` or `offer_savings`)."""
+    from src.economy import get_balance
+    from src.spending import spend
     if uid in state.godmode_users or cost == 0:
         return True
-    if not await deduct_balance(uid, cost):
+    if not await spend(uid, cost):
         label_str = f"This costs **{cost_label or f'{cost:,}'} 🪙**. "
         # `ctx` may be a bare channel (dailies reaction claims) whose send is
         # loud by default — the payer just acted, so keep this quiet.

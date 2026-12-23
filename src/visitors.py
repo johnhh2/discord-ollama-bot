@@ -381,14 +381,15 @@ def _liquid(uid: int) -> tuple[int, int]:
     return wallet, insurance_exposure(uid, "personal") - wallet
 
 
-def refusal(uid: int, offer: dict, choice: str) -> str | None:
+def refusal(uid: int, offer: dict, choice: str, guild=None) -> str | None:
     """Why the player can't make this choice right now, or None. A gamble
     needs its price and its worst loss still on hand, or handing coins to
     someone else before the draw would dodge the losing rows."""
+    from src.spending import can_cover
     wallet, savings = _liquid(uid)
     if choice == GAMBLE:
         worst = max((r.loss for r in _rows(offer) if r.cover == "personal"), default=0)
-        if wallet < offer["price"]:
+        if not can_cover(uid, offer["price"], guild):
             return f"You need **{offer['price']:,} 🪙** in your wallet for this."
         if wallet + savings < offer["price"] + worst:
             return (f"{SCENARIOS[offer['scenario']].short} "
@@ -599,8 +600,8 @@ async def _retire_prompt(channel, offer: dict) -> None:
 
 async def answer(ctx, word: str | None) -> None:
     """`!visitor [word]`: bare shows today's visitor again; a word answers."""
-    from src.economy import deduct_balance
     from src.persistence import save_economy
+    from src.spending import offer_savings, spend
     member, guild = ctx.author, ctx.guild
     offer = pending(member.id)
     if offer is None:
@@ -620,14 +621,23 @@ async def answer(ctx, word: str | None) -> None:
         options = " or ".join(f"`!visitor {scenario.words[c][0]}`" for c in _order(scenario))
         await ctx.send(embed=emb(f"{scenario.emoji} {scenario.name}", f"Answer with {options}.", C_RED))
         return
-    refused = refusal(member.id, offer, choice)
+    refused = refusal(member.id, offer, choice, guild)
+    if refused is None:
+        # A fee for the safe choice is a price too.
+        if not await offer_savings(ctx, member.id, offer["price"] if choice == GAMBLE else -offer["sure"]):
+            return
+        # The prompt is a long await: the offer may be answered or expired.
+        if pending(member.id) is not offer:
+            await ctx.send(embed=emb("🚪 No Visitor", "Nobody is waiting for you any more. You were not charged.", C_GREY))
+            return
+        refused = refusal(member.id, offer, choice, guild)
     if refused:
         await ctx.send(embed=emb(f"{scenario.emoji} {scenario.name}", refused, C_RED))
         return
     # Taken off the record before any await: a second press finds nothing.
     rec = record(member.id)
     del rec["offer"]
-    if choice == GAMBLE and offer["price"] and not await deduct_balance(member.id, offer["price"]):
+    if choice == GAMBLE and offer["price"] and not await spend(member.id, offer["price"]):
         rec["offer"] = offer
         await ctx.send(embed=emb(f"{scenario.emoji} {scenario.name}",
                                  f"You need **{offer['price']:,} 🪙** in your wallet for this.", C_RED))

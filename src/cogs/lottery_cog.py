@@ -11,7 +11,7 @@ from src.helpers import (
     emb, C_GREEN, C_RED, C_GOLD, C_PURPLE, C_GREY, announce_record,
 )
 from src.economy import (
-    add_balance, deduct_balance, get_balance, get_total_balance, drain_bot_balance_into_lottery, announce_new_lottery,
+    add_balance, get_balance, get_total_balance, drain_bot_balance_into_lottery, announce_new_lottery,
     _ensure_user, _ct_now, _ct_today, lottery_month_key, lottery_period_key, next_lottery_draw_dt,
     next_daily_reset_ts, record_gambling_event, add_guild_house,
 )
@@ -26,6 +26,7 @@ from src.config import DAILY_RESET_HOUR, LOTTERY_SEED_POOL
 from src.guild_config import get_guild_cfg
 from src.features import feature_enabled
 from src.confirm_view import confirm_purchase
+from src.spending import spend
 from src import state, status_manager
 
 
@@ -328,7 +329,7 @@ class LotteryCog(commands.Cog):
             players = lottery.setdefault("players", {})
 
             if cost > 0:
-                if not await deduct_balance(uid, cost):
+                if not await spend(uid, cost):
                     return {"error": "funds", "cost": cost}
                 await record_gambling_event(guild_id, uid, lost=cost)
 
@@ -368,6 +369,13 @@ class LotteryCog(commands.Cog):
         from src.permissions import is_silenced
         return (not is_silenced(uid, guild_id) and feature_enabled(guild_id, "gambling")
                 and is_locked_for("lottery", uid, guild_id) is None)
+
+    TICKET_PRICE = DAILY_TICKET_PRICE
+
+    @staticmethod
+    def ticket_sales_open() -> bool:
+        now = _ct_now()
+        return not (_sales_not_started(now) or _sales_locked(now))
 
     async def purchase_daily_ticket(self, member, guild, *, keep: int = 0) -> "tuple[str | None, discord.Embed]":
         """Buy `member`'s once-a-day ticket for this guild's lottery, posting

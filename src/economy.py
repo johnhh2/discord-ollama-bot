@@ -808,15 +808,17 @@ async def set_rate_curve(mode: str | None, days_in: float | None = None) -> bool
     return True
 
 
-async def get_savings_value(uid: int) -> float:
-    """Return the current compound value of a user's savings (savings_growth per deposit)."""
-    await _ensure_user(uid)
-    deposits = state.economy["users"][str(uid)].get("savings", [])
+def savings_value(uid: int) -> float:
+    """The current compound value of a user's savings (savings_growth per deposit)."""
     now = time.time()
-    total = 0.0
-    for entry in deposits:
-        total += entry["amount"] * savings_growth(entry["deposited_at"], now, uid)
-    return total
+    return sum((e["amount"] * savings_growth(e["deposited_at"], now, uid)
+                for e in state.economy["users"].get(str(uid), {}).get("savings") or []), 0.0)
+
+
+async def get_savings_value(uid: int) -> float:
+    """`savings_value`, once the user's state is loaded."""
+    await _ensure_user(uid)
+    return savings_value(uid)
 
 
 async def add_savings(uid: int, amount: int) -> bool:
@@ -832,14 +834,14 @@ async def add_savings(uid: int, amount: int) -> bool:
     return True
 
 
-async def remove_savings(uid: int, amount: int) -> bool:
-    """Withdraw amount from savings back to balance. Returns False if savings value < amount."""
-    await _ensure_user(uid)
+def draw_savings(uid: int, amount: int) -> bool:
+    """Take `amount` out of a user's deposits, oldest first, crediting nobody.
+    False, with nothing taken, when they're worth less. Synchronous, so a
+    caller can move the coins in the same step; it saves too."""
     user = state.economy["users"][str(uid)]
     deposits = user.get("savings", [])
     now = time.time()
-    current_value = int(sum(e["amount"] * savings_growth(e["deposited_at"], now, uid) for e in deposits))
-    if current_value < amount:
+    if int(sum(e["amount"] * savings_growth(e["deposited_at"], now, uid) for e in deposits)) < amount:
         return False
     remaining = float(amount)
     new_deposits = []
@@ -859,6 +861,14 @@ async def remove_savings(uid: int, amount: int) -> bool:
                 new_deposits.append({"amount": kept_amount, "deposited_at": entry["deposited_at"]})
             remaining = 0
     user["savings"] = new_deposits
+    return True
+
+
+async def remove_savings(uid: int, amount: int) -> bool:
+    """Withdraw amount from savings back to balance. Returns False if savings value < amount."""
+    await _ensure_user(uid)
+    if not draw_savings(uid, amount):
+        return False
     await add_balance(uid, amount)
     await save_economy(uid=uid)
     return True
@@ -870,29 +880,9 @@ async def seize_from_savings(uid: int, max_amount: int) -> int:
     if max_amount <= 0:
         return 0
     await _ensure_user(uid)
-    user = state.economy["users"][str(uid)]
-    deposits = user.get("savings", [])
-    now = time.time()
-    current_value = int(sum(e["amount"] * savings_growth(e["deposited_at"], now, uid) for e in deposits))
-    if current_value <= 0:
+    seized = min(max_amount, int(savings_value(uid)))
+    if seized <= 0 or not draw_savings(uid, seized):
         return 0
-    seized = min(max_amount, current_value)
-    remaining = float(seized)
-    new_deposits = []
-    for entry in deposits:
-        factor = savings_growth(entry["deposited_at"], now, uid)
-        val = entry["amount"] * factor
-        if remaining <= 0:
-            new_deposits.append(entry)
-        elif val <= remaining:
-            remaining -= val
-        else:
-            # Float principal on purpose — see remove_savings.
-            kept_amount = entry["amount"] - remaining / factor
-            if kept_amount > 0:
-                new_deposits.append({"amount": kept_amount, "deposited_at": entry["deposited_at"]})
-            remaining = 0
-    user["savings"] = new_deposits
     await save_economy(uid=uid)
     return seized
 

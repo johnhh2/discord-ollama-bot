@@ -31,9 +31,9 @@ class WalletView(ui.View):
         self.render = render
         self.message = None
         self.add_item(_FormButton("Deposit", "🐷", discord.ButtonStyle.success, self._deposit,
-                                  (Field("amount", "Amount to deposit", placeholder="5k, half, all", max_length=12),)))
+                                  (Field("amount", "Amount to deposit", placeholder="5k, 50%, all", max_length=12),)))
         self.add_item(_FormButton("Withdraw", "💸", discord.ButtonStyle.secondary, self._withdraw,
-                                  (Field("amount", "Amount to withdraw", placeholder="5k, half, all", max_length=12),)))
+                                  (Field("amount", "Amount to withdraw", placeholder="5k, 2.5m, all", max_length=12),)))
         if pay:
             self.add_item(_FormButton("Pay", "🤝", discord.ButtonStyle.primary, self._pay,
                                       (Field("user", "Who?", kind="users"), Field("amount", "Amount", placeholder="500", max_length=12))))

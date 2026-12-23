@@ -337,6 +337,8 @@ def reset_bot_state(monkeypatch):
         monkeypatch.setattr(_assets_cog_mod, _prompt, _dismissed)
     import src.cogs.announce_cog as _announce_cog_mod
     monkeypatch.setattr(_announce_cog_mod, "open_form", _dismissed)  # `!announce` with a piece missing
+    import src.spending as _spending_mod
+    monkeypatch.setattr(_spending_mod, "confirm_prompt", _dismissed)  # "use your savings?"
     import src.gambling.slots as _slots_mod
     monkeypatch.setattr(_slots_mod, "open_forms", _dismissed)  # `!rig` without a game or player
     monkeypatch.setattr(_slots_mod, "confirm_choice", _dismissed)  # `!rig event` without today/tomorrow

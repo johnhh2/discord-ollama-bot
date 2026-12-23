@@ -19,7 +19,7 @@ from discord.ext import commands
 
 from src.helpers import (
     emb, C_GREEN, C_RED, C_GOLD, C_PURPLE,
-    parse_amount, parse_int_amount, send_ephemeral, shop_charge,
+    is_wallet_share, parse_amount, parse_int_amount, send_ephemeral, shop_charge,
     announce_record, resolve_member, _USER_TOKEN_RE,
 )
 from src.economy import add_balance, add_guild_house, _ensure_user, get_balance, get_insurance_tier, get_insurance_expiry
@@ -28,7 +28,7 @@ from src.properties import (
     PROPERTY_UPGRADES, PROPERTY_SECURITY_UPGRADES, SECURITY_MIN_TIER, PROPERTY_BANK_BUYBACK_PCT,
     live_upgrade_types, upgrade_types_for, has_upgrade, can_buy_upgrade,
     GAMBLE_MIN_PCT, GAMBLE_MAX_PCT, GAMBLE_NAME, gamble_cost, gamble_outcome, roll_gamble, sale_row,
-    find_property, is_retired, owned_properties, owned_property_count,
+    find_property, is_released, is_retired, owned_properties, owned_property_count,
     portfolio_value, portfolio_daily_revenue, accrual_cap,
     pending_property_revenue, property_value, property_daily_revenue,
     bank_buyback_offer, gift_start,
@@ -42,6 +42,7 @@ from src.persistence import save_economy, save_property_owner, delete_property_o
 from src.property_repair import auto_repair, auto_repair_on
 from src.settings_views import open_form, pick_from_list
 from src.pickers import pick_one_user
+from src.spending import savings_needed, spendable
 from src import property_theft, state
 
 
@@ -65,7 +66,7 @@ _TYPE_TITLES = {"revenue": "Revenue", "security": "Security", "gamble": GAMBLE_N
 
 
 def _reads_as_price(word: str) -> bool:
-    return word.endswith("%") or parse_int_amount(word) is not None
+    return is_wallet_share(word) or parse_int_amount(word) is not None
 
 
 def split_sale(args: tuple[str, ...], uid: int) -> tuple[str, str | None]:
@@ -454,6 +455,11 @@ class AssetsCog(commands.Cog):
         uid = ctx.author.id
         pid = prop["id"]
         cost = prop["cost"]
+        # `prop` was resolved before assets_buy's awaits: a retired deed's
+        # owner may have sold it to the bank since, which ends it.
+        if not is_released(pid):
+            await ctx.send(embed=emb("🚫 No Longer Sold", f"The bank has stopped selling {_fmt_prop(prop)}.", C_RED))
+            return
         preview_row = {"upgraded": False, "secured": False}
         if not await confirm_purchase(
             ctx, title="🏘️ Buy Property",
@@ -632,7 +638,6 @@ class AssetsCog(commands.Cog):
         offer = bank_buyback_offer(pid, row)
         gamble_note = (f"\n🎲 Your {GAMBLE_NAME.lower()} ({_pct(row['gamble_pct'])}) is lost when it sells."
                        if has_upgrade(row, "gamble") else "")
-        # A retired deed exists only while owned, so the bank can't resell it.
         retired = is_retired(pid)
         retired_note = ("\n🚫 The bank has stopped selling this property: sold back, it leaves the market for good."
                         if retired else "")
@@ -1275,23 +1280,23 @@ class AssetsCog(commands.Cog):
 
         total = sum(property_theft.repair_split(state.property_owners[p])[1] for p in pids)
         lines = [self._repair_line(p, state.property_owners[p]) for p in pids]
-        if repair_all:
+        if repair_all and not savings_needed(uid, total, ctx.guild):
             lines.append("\nIf your wallet runs short, the deeds losing the most income are repaired first.")
         if not await confirm_purchase(
             ctx, title="🔧 Repair", description="\n".join(lines), cost=total, payer=ctx.author,
         ):
             return
 
-        balance = await get_balance(uid)
         # Re-check after the long confirm and claim with no await before the
-        # charge. A repair-all spends the wallet in damaged_deeds' order.
+        # charge. A repair-all spends what there is in damaged_deeds' order.
+        budget = spendable(uid)
         chosen, short = [], []
         spend = 0
         for pid in property_theft.damaged_deeds(uid):
             if pid not in pids:
                 continue
             share = property_theft.repair_split(state.property_owners[pid])[1]
-            if repair_all and uid not in state.godmode_users and spend + share > balance:
+            if repair_all and uid not in state.godmode_users and spend + share > budget:
                 short.append(pid)
                 continue
             chosen.append(pid)
@@ -1300,7 +1305,7 @@ class AssetsCog(commands.Cog):
             if short:
                 await ctx.send(embed=emb(
                     "💸 Insufficient Funds",
-                    f"Your wallet doesn't cover any of those repairs. Balance: {balance:,} 🪙", C_RED))
+                    f"Your wallet doesn't cover any of those repairs. Balance: {await get_balance(uid):,} 🪙", C_RED))
             else:
                 await ctx.send(embed=emb("🔧 Nothing to Repair", "Those properties were already repaired. You were not charged.", C_PURPLE))
             return

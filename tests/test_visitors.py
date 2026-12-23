@@ -768,13 +768,13 @@ async def test_two_presses_at_once_draw_once(db, monkeypatch):
     member = await _player()
     offer = _give_offer("stranger")
     _force(monkeypatch, "windfall")
-    import src.economy as _economy
-    real = _economy.deduct_balance
+    import src.spending as _spending
+    real = _spending.spend
 
     async def _yielding(uid, n):
         await asyncio.sleep(0)
         return await real(uid, n)
-    monkeypatch.setattr(_economy, "deduct_balance", _yielding)
+    monkeypatch.setattr(_spending, "spend", _yielding)
     first, second = _ctx(member), _ctx(member)
 
     await asyncio.gather(visitors.answer(first, "deal"), visitors.answer(second, "deal"))
@@ -789,7 +789,7 @@ async def test_a_price_that_cant_be_charged_puts_the_offer_back(db, monkeypatch)
 
     async def _fails(uid, n):
         return False
-    monkeypatch.setattr("src.economy.deduct_balance", _fails)
+    monkeypatch.setattr("src.spending.spend", _fails)
     ctx = _ctx(member)
     await visitors.answer(ctx, "deal")
     assert visitors.pending(UID) is offer and await get_balance(UID) == 40_000

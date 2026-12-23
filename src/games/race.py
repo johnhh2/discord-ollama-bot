@@ -6,17 +6,18 @@ import discord
 from discord.ext import commands
 
 from src.helpers import (
-    emb, C_GREEN, C_RED, C_ORANGE, C_GREY, _render_race, parse_int_amount,
+    emb, C_GREEN, C_RED, C_ORANGE, C_GREY, _render_race, parse_amount,
     shop_charge, shop_payout, announce_record,
 )
 from src.economy import (
-    add_balance, deduct_balance, get_balance, get_total_balance,
+    add_balance, get_balance, get_total_balance,
     record_gambling_event, try_set_loss_record, format_loss_record_detail,
     GAMBLING_LOSS_RECORD,
 )
 from src.permissions import (
     check_game_channel,
 )
+from src.spending import can_cover, offer_savings, spend
 from src.persistence import try_set_record
 from src.invites import _wait_for_confirmations
 from src.dailies import keep_in_dailies_channel
@@ -161,6 +162,8 @@ async def play_bot_race(author, channel, guild, amount: int, bot_lane, *,
     passes the latter for the "Race Again" / "2x" buttons.
     """
     uid = author.id
+    if not await offer_savings(channel, uid, amount):
+        return
     # shop_charge only uses ctx.send, so the channel satisfies it. Godmode
     # users race for free — and, via shop_payout, win nothing.
     if not await shop_charge(channel, uid, amount):
@@ -275,15 +278,13 @@ class RaceCog(commands.Cog):
             await ctx.send("Usage: `!race @user1 [@user2 ...] [amount]` — or `!race @Bot [amount]` to race the bot.")
             return
 
-        # Parse optional amount (any non-mention arg). parse_int_amount
-        # handles the k/m shorthand — raw int() made `!race @user 10k`
-        # silently a free race.
+        # Optional amount: any non-mention arg.
         amount = 0
         for a in args:
             if not a.startswith("<@"):
-                parsed = parse_int_amount(a)
-                if parsed is None or parsed <= 0:
-                    await ctx.send(embed=emb("❌ Invalid Amount", "Amount must be a positive whole number (e.g. `100`, `2.5k`).", C_RED))
+                parsed = await parse_amount(ctx, a, error_msg="")  # its own embed below
+                if parsed is None:
+                    await ctx.send(embed=emb("❌ Invalid Amount", "Amount must be a positive whole number (e.g. `100`, `2.5k`), or a share of your wallet (`50%`, `all`).", C_RED))
                     return
                 amount = parsed
 
@@ -307,6 +308,7 @@ class RaceCog(commands.Cog):
             return
 
         all_players = [uid] + [u.id for u in invited_users]
+        names = {uid: ctx.author.display_name, **{u.id: u.display_name for u in invited_users}}
 
         # Claim the channel slot synchronously before the bet/confirmation
         # awaits: two !race invocations could otherwise both pass the gate,
@@ -321,11 +323,12 @@ class RaceCog(commands.Cog):
             # from any number of channels at once.
             if amount > 0:
                 for player_uid in all_players:
-                    if await get_balance(player_uid) < amount:
-                        member = ctx.guild.get_member(player_uid) if ctx.guild else None
-                        name = member.display_name if member else str(player_uid)
-                        await ctx.send(embed=emb("💸 Insufficient Funds", f"**{name}** can't cover the **{amount:,} 🪙** bet.", C_RED))
+                    if not can_cover(player_uid, amount, ctx.guild):
+                        await ctx.send(embed=emb("💸 Insufficient Funds", f"**{names[player_uid]}** can't cover the **{amount:,} 🪙** bet.", C_RED))
                         return
+                # Asked before anyone is invited; the others once they accept.
+                if not await offer_savings(ctx, uid, amount):
+                    return
 
             if amount == 0:
                 confirmed_ids = set(u.id for u in invited_users)
@@ -344,33 +347,24 @@ class RaceCog(commands.Cog):
             # roster is final. Balances may have moved during the invite
             # window, so unwind everyone already debited if one can't pay.
             if amount > 0:
+                for player_uid in final_players:
+                    if not await offer_savings(ctx, player_uid, amount, name=names[player_uid]):
+                        await ctx.send(embed=emb("❌ Race Cancelled", f"**{names[player_uid]}** didn't put up the **{amount:,} 🪙** bet.", C_RED))
+                        return
                 paid = []
                 for player_uid in final_players:
-                    if not await deduct_balance(player_uid, amount):
+                    if not await spend(player_uid, amount):
                         for refund_uid in paid:
                             await add_balance(refund_uid, amount)
-                        member = ctx.guild.get_member(player_uid) if ctx.guild else None
-                        name = member.display_name if member else str(player_uid)
-                        await ctx.send(embed=emb("💸 Insufficient Funds", f"**{name}** can't cover the **{amount:,} 🪙** bet.", C_RED))
+                        await ctx.send(embed=emb("💸 Insufficient Funds", f"**{names[player_uid]}** can't cover the **{amount:,} 🪙** bet.", C_RED))
                         return
                     paid.append(player_uid)
-
-            names = {}
-            names[uid] = ctx.author.display_name
-            for player_uid in confirmed_ids:
-                member = next((u for u in invited_users if u.id == player_uid), None)
-                if member:
-                    names[player_uid] = member.display_name
-                else:
-                    # Fallback to lookup (shouldn't happen)
-                    member = ctx.guild.get_member(player_uid) if ctx.guild else None
-                    names[player_uid] = member.display_name if member else str(player_uid)
 
             # Replacing the placeholder with the real game keeps the slot
             # claimed; the finally below then leaves it in place.
             state.active_race_games[cid] = {
                 "players": final_players,
-                "names": names,
+                "names": {p: names[p] for p in final_players},
                 "positions": {p: 0 for p in final_players},
                 "amount": amount,
             }

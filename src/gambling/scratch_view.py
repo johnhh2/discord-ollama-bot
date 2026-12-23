@@ -42,6 +42,7 @@ from src.guild_config import get_guild_cfg
 from src.helpers import C_GOLD, C_GREEN, C_RED
 from src.permissions import gate_channel_ids, is_silenced
 from src.persistence import save_economy
+from src.spending import offer_savings, spendable
 
 BASE_TITLE = "🎫 Daily Scratchoffs"
 BONUS_TITLE = "🎁 Bonus Scratchoffs"
@@ -366,19 +367,29 @@ class ScratchBetButton(ui.DynamicItem[ui.Button],
     async def from_custom_id(cls, interaction, item, match):
         return cls(int(match["uid"]), match["day"], match["kind"], int(match["stake"]))
 
+    def _refused(self, day: dict) -> "str | None":
+        if self.day != _ct_today():  # the savings prompt can outlast the day
+            return "⌛ These scratchoffs expired at the 5am reset."
+        if open_cards(self.uid, self.day):
+            return "Scratch the rest of your cards first."
+        stake = bet_stake(self.uid, day)[0]
+        if stake != self.stake or stake <= 0:
+            return "That bet changed or was already made, so I updated the buttons."
+        return None
+
     async def callback(self, interaction: discord.Interaction):
         if not await _admit(interaction, self.uid, self.day, BETS[self.kind][2]):
             return
         member, channel, guild = interaction.user, interaction.channel, interaction.guild
         day = get_day(self.uid, self.day)
+        refused = self._refused(day)
+        if refused is None:
+            if not await offer_savings(channel, self.uid, self.stake):
+                return
+            refused = self._refused(day)
         stake, exclude = bet_stake(self.uid, day)
-        balance = state.economy["users"][str(self.uid)]["balance"]
-        refused = None
-        if open_cards(self.uid, self.day):
-            refused = "Scratch the rest of your cards first."
-        elif stake != self.stake or stake <= 0:
-            refused = "That bet changed or was already made, so I updated the buttons."
-        elif balance < stake and self.uid not in state.godmode_users:
+        if refused is None and spendable(self.uid) < stake and self.uid not in state.godmode_users:
+            balance = state.economy["users"][str(self.uid)]["balance"]
             refused = f"That bet is **{stake:,} 🪙** and you have **{balance:,} 🪙**."
         if refused:
             await redraw(interaction, day)
@@ -421,6 +432,10 @@ class ScratchTicketButton(ui.DynamicItem[ui.Button],
         day = get_day(self.uid, self.day)  # before the purchase, which may outlast the day
         if open_cards(self.uid, self.day):
             refused = "Scratch the rest of your cards first."
+        elif (_can_buy_ticket(self.uid, interaction.guild.id, interaction.channel.id, self.day)
+              and lottery.ticket_sales_open()
+              and not await offer_savings(interaction.channel, self.uid, lottery.TICKET_PRICE)):
+            return
         else:
             refused = await buy_day_tickets(lottery, interaction.user, interaction.guild, day)
         await redraw(interaction, day)

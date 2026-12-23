@@ -12,10 +12,11 @@ from src.features import feature_enabled
 from src.config import OLLAMA_BASE_URL, OLLAMA_MODEL, OLLAMA_NUM_CTX
 from src.helpers import emb, C_RED, _log_audit
 from src.economy import (
-    add_balance, deduct_balance, get_balance,
+    add_balance, get_balance,
     get_guild_ask_model, get_guild_roleplay_model,
 )
 from src.persistence import save_ai_threads
+from src.spending import offer_savings, spend
 
 
 log = logging.getLogger(__name__)
@@ -171,7 +172,9 @@ async def enforce_cost(ctx, feature: str) -> bool:
     cost = _cost_for(uid, feature, ctx.guild.id if ctx.guild else None)
     if cost == 0:
         return True
-    if not await deduct_balance(uid, cost):
+    if not await offer_savings(ctx, uid, cost):
+        return False
+    if not await spend(uid, cost):
         label = _FEATURE_LABELS.get(feature, feature.title())
         await ctx.send(embed=emb(
             "💸 Insufficient Funds",

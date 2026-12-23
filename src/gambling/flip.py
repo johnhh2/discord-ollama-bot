@@ -24,6 +24,7 @@ from src.persistence import (
 )
 from src.dailies import keep_in_dailies_channel
 from src.gambling.play_again import PlayAgainView
+from src.spending import offer_savings
 from src import state
 
 
@@ -64,6 +65,8 @@ async def play_flip(author, channel, guild, amount: int, n: int = 1, side: str =
     uid = author.id
     side = side or default_side(uid)
     total_cost = amount * n
+    if not await offer_savings(channel, uid, total_cost):
+        return
     # shop_charge only uses ctx.send, so the channel satisfies it.
     if not await shop_charge(channel, uid, total_cost):
         return
@@ -235,7 +238,7 @@ def flip_menu(uid: int) -> list[Action]:
     return [
         Action(
             label="Bet coins", emoji="🪙", command="flip", style=discord.ButtonStyle.primary, title="Bet on a flip",
-            fields=(Field("amount", "Coins to bet", placeholder="500, 2.5k, half, all", max_length=12),
+            fields=(Field("amount", "Coins to bet", placeholder="500, 2.5k, 50%, all", max_length=12),
                     Field("side", "Call it", kind="choices", options=sides, defaults=(default_side(uid),))),
             build=lambda v, guild: Call(args=(v["amount"], 1, v["side"][0]),
                                         content=f"!flip {v['amount']} 1 {v['side'][0]}"),

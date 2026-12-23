@@ -29,6 +29,7 @@ from src.config import (
     SLOT_MULT_3LEMON, SLOT_MULT_3CHERRY, SLOT_MULT_2CHERRY, SLOT_MULT_1CHERRY,
     SLOT_JACKPOT_BONUS_MIN_BET, SLOT_JACKPOT_BONUS_MAX_BET, SLOT_JACKPOT_BONUS_MAX_MULT,
 )
+from src.spending import offer_savings
 from src import global_events, state, visitors
 from src.confirm_view import confirm_choice
 from src.forwarding import forward
@@ -129,6 +130,8 @@ async def play_slots(author, channel, guild, amount: int, record_exclude: int = 
         user["slots_seen_rewards"] = True
         await save_economy(uid=uid)
 
+    if not await offer_savings(channel, uid, amount):
+        return
     # shop_charge only uses ctx.send, so the channel satisfies it.
     if not await shop_charge(channel, uid, amount):
         return

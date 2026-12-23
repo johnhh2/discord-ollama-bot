@@ -16,7 +16,7 @@ from src.helpers import (
 )
 
 from src.economy import (
-    add_balance, get_balance, is_insured, get_insurance_expiry,
+    add_balance, is_insured, get_insurance_expiry,
     extend_insurance, next_daily_reset_ts, rebase_savings_deposits,
     get_insurance_tier, set_insurance_tier, insurance_switch_cost,
     insurance_premium, insurance_pricing_text, insurance_tier_info, insurance_policies,
@@ -38,6 +38,7 @@ from src.persistence import (
 from src.artifacts import ARTIFACTS, RETIRED_ARTIFACTS, ALL_ARTIFACTS, artifact_price, owned_qty, owned_artifact_count
 from src.confirm_view import confirm_purchase, confirm_choice, confirm_prompt, price_changed
 from src.settings_views import pick_from_list, pick_from_menus
+from src.spending import can_cover, offer_savings
 from src.guild_config import get_guild_cfg
 from src.features import feature_enabled, disabled_feature_for
 from src.shop_hub import open_shop_hub
@@ -1966,14 +1967,24 @@ class ShopCog(commands.Cog):
         if chosen:
             await self._insurance_apply(ctx, kind, chosen)
 
+    def _insurance_due(self, uid: int, kind: str, tier: str) -> int:
+        """What subscribing at `tier` charges now: the difference on running
+        coverage, plus the first day when `_sub_needs_first_day`."""
+        due = insurance_switch_cost(uid, tier, kind)
+        if self._sub_needs_first_day(get_insurance_expiry(uid, kind)):
+            due += insurance_premium(uid, tier, kind)
+        return due
+
     async def _insurance_apply(self, ctx: commands.Context, kind: str, chosen: str):
         """Subscribe at `chosen`, or move an existing subscription of that
         type, and its coverage, to it."""
         uid = ctx.author.id
         key = uid
         subs = insurance_policies(kind)[1]
-        # The picker wait is a long await — a concurrent subscribe may have
-        # landed during the prompt.
+        if subs.get(key) != chosen and not await offer_savings(ctx, uid, self._insurance_due(uid, kind, chosen)):
+            return
+        # The prompts are long awaits — a concurrent subscribe may have
+        # landed during one.
         if subs.get(key) == chosen:
             await ctx.send(embed=emb(
                 "🛡️ Already Subscribed",
@@ -1987,18 +1998,17 @@ class ShopCog(commands.Cog):
         # subscribes can't both buy the starter day; remember what to restore.
         prev_sub_tier = subs.get(key)
         prev_tier = get_insurance_tier(uid, kind)
+        charge = self._insurance_due(uid, kind, chosen)
         subs[key] = chosen
         switch = insurance_switch_cost(uid, chosen, kind)
         cur_exp = get_insurance_expiry(uid, kind)
         bridged = self._sub_needs_first_day(cur_exp)
         expires_at = None
-        charge = switch
         premium = insurance_premium(uid, chosen, kind)
         if bridged:
             # Charge the first day now, stacked on any remaining coverage —
             # see _sub_needs_first_day.
             expires_at = extend_insurance(uid, 1, tier=chosen, kind=kind)
-            charge += premium
         set_insurance_tier(uid, chosen, kind)
         cost = 0 if uid in state.godmode_users else charge
         if not await shop_charge(ctx, uid, cost, cost_label=f"{cost:,}"):
@@ -2394,7 +2404,7 @@ class ShopCog(commands.Cog):
             xp_amount, catchup_xp, cost, best_elsewhere = _quote()
             godmode = uid in state.godmode_users
 
-            if not godmode and await get_balance(uid) < cost:
+            if not godmode and not can_cover(uid, cost, ctx.guild):
                 what = ("Your next level" if levels == 1
                         else f"Reaching lvl **{display_level(target_internal)}**")
                 await ctx.send(embed=emb(

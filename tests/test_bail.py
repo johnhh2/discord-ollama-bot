@@ -334,7 +334,7 @@ async def test_concurrent_bail_confirms_charge_once(monkeypatch):
     await _set_jailed(jailed.id, bail_amount=0)  # cost = 10k
     _patch_confirm(monkeypatch, return_value=True)
 
-    # Force deduct_balance to yield to the event loop so the second
+    # Force the charge to yield to the event loop so the second
     # invocation can interleave at exactly the spot where the unfixed code
     # raced. Use the real balance math but insert an awaitable break.
     async def _yielding_deduct(uid, n):
@@ -348,7 +348,7 @@ async def test_concurrent_bail_confirms_charge_once(monkeypatch):
     async def _noop_save(*a, **kw):
         return None
 
-    monkeypatch.setattr(_economy_cog, "deduct_balance", _yielding_deduct)
+    monkeypatch.setattr(_economy_cog, "spend", _yielding_deduct)
     # cmd_bail also imports save_economy / get_balance by name; the global
     # conftest stubs don't reach those bindings.
     monkeypatch.setattr(_economy_cog, "save_economy", _noop_save)

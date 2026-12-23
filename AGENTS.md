@@ -247,6 +247,20 @@ Coverage: [tests/test_migrations.py](tests/test_migrations.py).
 
 **Biggest gambling loss** (`gambling_loss`) is a per-guild event record for **house** games only. Every losing outcome of flip, slots, blackjack and the bot race calls `try_set_loss_record` with that bet's net, then announces with `format_loss_record_detail`. Honour `record_exclude` like the payout records; godmode is dropped by the helper. Lottery and PvP wagers stay out. A new house game must offer every loss. Coverage: [tests/test_gambling_loss_record.py](tests/test_gambling_loss_record.py).
 
+## Spending from savings
+
+When the wallet can't cover a price but wallet + savings can, the player is asked before the rest comes out of savings (user, 2026-12-23). Code: [src/spending.py](src/spending.py).
+
+- **Every coin charge a player asks for** is `confirm_purchase` (its prompt carries the offer) or `offer_savings`, then `shop_charge` or `spend`. The charge itself never asks.
+- **Ask before claiming.** The prompt is a long await: a deed, jail term or hand claimed first would stay claimed while the player decides, and be handed back on a no. Re-check state after it.
+- **A yes only approves an amount;** `spend` takes it in the same synchronous step as the charge, so a purchase refused after the prompt leaves savings alone. The approval belongs to that command's task and to one charge.
+- **An affordability check before a prompt uses `can_cover`,** not the wallet, or it refuses what savings would pay.
+- **A share of the wallet (`50%`, or `all`, which is 100%) never touches savings** and turns the offer off for that command (`parse_amount`, user, 2026-12-23). Commands that spend a typed coin amount parse it with `parse_amount`. `!withdraw all` is the exception: it empties savings.
+- **Charges nobody is there to confirm use the wallet only** (`deduct_balance`): insurance renewals, auto-repair, the tax effect, automatic tickets and the 🎟️ button's tickets in other servers.
+- **The offer is a withdrawal,** so it is made only where `savings` is on and unlocked for the player.
+
+Coverage: [tests/test_spending.py](tests/test_spending.py), which fails on a charge that doesn't ask first and on a new `deduct_balance` caller.
+
 ## Real estate (!assets): unique global deeds
 
 Each property in `src/properties.py` is a **bot-wide unique deed** (PK `property_id` on `property_owners`, mirrored in `state.property_owners`). Ownership and the market have no guild.

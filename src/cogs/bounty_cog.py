@@ -51,10 +51,11 @@ from src.discord_retry import send_dm
 from src.reactions import seed_reactions
 from src.helpers import (
     emb, C_GREEN, C_RED, C_GOLD, C_GREY,
-    parse_int_amount, parse_duration,
+    parse_amount, parse_duration,
 )
 from src.confirm_view import confirm_purchase
-from src.economy import add_balance, deduct_balance, get_balance
+from src.economy import add_balance, get_balance
+from src.spending import spend
 from src.guild_config import get_guild_cfg
 from src.permissions import _wrong_channel_reply, is_silenced
 from src.persistence import (
@@ -286,12 +287,12 @@ class BountyCog(commands.Cog):
             await ctx.send(embed=emb("🎯 Bounty", usage, C_GOLD))
             return
 
-        amount = parse_int_amount(args[0])
+        amount = await parse_amount(ctx, args[0], error_msg="")  # its own embed below
         if amount is None or amount < BOUNTY_MIN_AMOUNT:
             await ctx.send(embed=emb(
                 "🎯 Bounty",
                 f"Bounty amount must be a positive number of at least "
-                f"**{BOUNTY_MIN_AMOUNT:,} 🪙** (e.g. `1k`, `5000`).",
+                f"**{BOUNTY_MIN_AMOUNT:,} 🪙** (e.g. `1k`, `5000`), or a share of your wallet (`50%`, `all`).",
                 C_RED,
             ))
             return
@@ -325,11 +326,11 @@ class BountyCog(commands.Cog):
             cost=amount, payer=ctx.author,
         ):
             return
-        # Escrow the reward up front. deduct_balance is a single atomic sync
+        # Escrow the reward up front. spend is a single atomic sync
         # mutation, so concurrent !bounty invocations can't both pass on a thin
         # balance — one wins, the other gets insufficient-funds.
         if uid not in state.godmode_users:
-            if not await deduct_balance(uid, amount):
+            if not await spend(uid, amount):
                 await ctx.send(embed=emb(
                     "💸 Insufficient Funds",
                     f"A bounty of **{amount:,} 🪙** needs to be held in escrow. "

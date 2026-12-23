@@ -47,6 +47,7 @@ from src.properties import bank_property_revenue, find_property
 from src import property_theft
 from src.property_repair import auto_repair, auto_repair_on, claim_report
 from src.confirm_view import confirm_purchase
+from src.spending import can_cover, offer_savings, spend
 from src.forwarding import forward, refusal_for
 from src.steal_view import open_steal_panel
 from src.rankings_view import send_rankings
@@ -1783,11 +1784,10 @@ class EconomyCog(commands.Cog):
 
         cost = bail_cost(payer.id, _bail_base(jdata))
 
-        payer_bal = await get_balance(payer.id)
-        if payer_bal < cost:
+        if not can_cover(payer.id, cost, ctx.guild):
             await ctx.send(embed=emb(
                 "❌ Insufficient Funds",
-                f"Bail costs **{cost:,} 🪙** — you only have **{payer_bal:,} 🪙**.",
+                f"Bail costs **{cost:,} 🪙** — you only have **{await get_balance(payer.id):,} 🪙**.",
                 C_RED,
             ))
             return
@@ -1807,7 +1807,7 @@ class EconomyCog(commands.Cog):
         # Reserve the bail synchronously so a concurrent !bail confirmation
         # for the same jailed user sees jail_until=0 and bails out early
         # instead of double-charging. Snapshot the prior values first so we
-        # can roll back if deduct_balance fails.
+        # can roll back if the charge fails.
         prior_jail_until = jdata.get("jail_until", 0)
         if time.time() >= prior_jail_until:
             free_msg = (
@@ -1825,7 +1825,7 @@ class EconomyCog(commands.Cog):
         jdata["bail_amount"] = 0
         jdata["bail_price"] = None
 
-        if not await deduct_balance(payer.id, cost):
+        if not await spend(payer.id, cost):
             # Roll back the jail state so the user stays jailed.
             jdata["jail_until"] = prior_jail_until
             jdata["jail_reason"] = prior_jail_reason
@@ -1918,6 +1918,11 @@ class EconomyCog(commands.Cog):
                 return
 
             cost = 0 if uid in state.godmode_users else parsed
+            if not await offer_savings(ctx, uid, cost):
+                return
+            if time.time() < user_data.get("jail_until", 0):
+                await ctx.send(embed=emb("🚔 In Jail", "You were jailed before the muggers were paid. You were not charged.", C_RED))
+                return
             if not await shop_charge(ctx, uid, cost, cost_label=f"{parsed:,}"):
                 return
 
@@ -2404,6 +2409,8 @@ class EconomyCog(commands.Cog):
             return
         amount = await parse_amount(ctx, amount)
         if amount is None:
+            return
+        if not await offer_savings(ctx, ctx.author.id, amount):
             return
         if not await shop_charge(ctx, ctx.author.id, amount):
             return

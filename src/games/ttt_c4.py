@@ -6,10 +6,10 @@ from discord.ext import commands
 
 from src.helpers import (
     emb, C_GREEN, C_RED, C_GOLD, C_BLUE, C_GREY,
-    _delete_after, _edit_board, parse_int_amount,
+    _delete_after, _edit_board, parse_amount,
 )
 from src.economy import (
-    add_balance, deduct_balance, get_balance, record_gambling_event,
+    add_balance, get_balance, record_gambling_event,
 )
 from src.permissions import (
     check_game_channel,
@@ -17,6 +17,7 @@ from src.permissions import (
 )
 from src.invites import _wait_for_confirmations
 from src.reactions import seed_reactions
+from src.spending import can_cover, offer_savings, spend
 from src.games.game_threads import (
     _refuse_in_thread, _try_create_game_thread, _add_thread_members,
     _close_game_thread,
@@ -232,7 +233,7 @@ async def _setup_pvp_game(ctx, opponent, amount, invite_title, *, timeout: float
     # the ✅ — the ordering confirm_view.py's module docstring argues for.
     if amount > 0:
         for player in (ctx.author, opponent):
-            if await get_balance(player.id) < amount:
+            if not can_cover(player.id, amount, ctx.guild):
                 await ctx.send(embed=emb(
                     "💸 Insufficient Funds",
                     f"**{player.display_name}** needs {amount:,} 🪙. "
@@ -240,6 +241,9 @@ async def _setup_pvp_game(ctx, opponent, amount, invite_title, *, timeout: float
                     C_RED,
                 ))
                 return False
+        # Asked before the invite goes out; the opponent once they accept.
+        if not await offer_savings(ctx, uid, amount):
+            return False
 
     wager_text = f" for {amount:,} 🪙" if amount > 0 else ""
     confirmed = await _wait_for_confirmations(
@@ -252,12 +256,15 @@ async def _setup_pvp_game(ctx, opponent, amount, invite_title, *, timeout: float
         return False
 
     if amount > 0:
+        if not await offer_savings(ctx, opponent.id, amount, name=opponent.display_name):
+            await ctx.send(embed=emb("❌ Wager Declined", f"{opponent.display_name} didn't put up the wager.", C_RED))
+            return False
         # Balances can have moved during the invite window — charge now and
         # unwind cleanly if the second debit fails.
-        if not await deduct_balance(uid, amount):
+        if not await spend(uid, amount):
             await ctx.send(embed=emb("💸 Insufficient Funds", f"**{ctx.author.display_name}** needs {amount:,} 🪙. Balance: {await get_balance(uid):,} 🪙", C_RED))
             return False
-        if not await deduct_balance(opponent.id, amount):
+        if not await spend(opponent.id, amount):
             await add_balance(uid, amount)  # refund challenger
             await ctx.send(embed=emb("💸 Insufficient Funds", f"{opponent.display_name} needs {amount:,} 🪙. Balance: {await get_balance(opponent.id):,} 🪙", C_RED))
             return False
@@ -463,9 +470,15 @@ class TttC4Cog(commands.Cog):
         if cid in state.active_ttt_games or cid in state.active_c4_games:
             await ctx.send(embed=emb("❌ Game Active", "A game is already active in this channel.", C_RED))
             return
-        amount = parse_int_amount(amount)
+        amount = await parse_amount(
+            ctx, amount, min_val=0,
+            error_msg="Amount must be a positive whole number (e.g. `100`, `2.5k`), or a share of your wallet (`50%`, `all`).",
+        )
         if amount is None:
-            await ctx.send("Amount must be a positive whole number (e.g. `100`, `2.5k`).")
+            return
+        # A share reads the wallet, which awaits: check the slot again.
+        if cid in state.active_ttt_games or cid in state.active_c4_games:
+            await ctx.send(embed=emb("❌ Game Active", "A game is already active in this channel.", C_RED))
             return
         # Claim the channel slot synchronously before the invite/wager awaits:
         # a second !ttt/!c4 during the confirmation window would otherwise

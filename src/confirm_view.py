@@ -3,7 +3,8 @@
 The caller is responsible for charging *after* a True return — confirm_purchase
 deliberately does not touch balances. This lets the caller re-validate state
 (balance, jail status, etc.) right before debiting, since state can drift
-during the timeout window.
+during the timeout window. When the wallet is short, Confirm also approves
+the rest from savings, which the charge then takes (src/spending.py).
 """
 from __future__ import annotations
 
@@ -75,18 +76,20 @@ async def confirm_prompt(
     not_yours: str = NOT_YOURS,
     color: int = C_GOLD,
     confirm_style: discord.ButtonStyle = discord.ButtonStyle.success,
+    silent: bool = False,
 ) -> bool:
     """Show a Confirm/Cancel embed with a free-form body. Returns True only
     if `payer` clicks Confirm (False on Cancel or timeout). The generic core
     behind confirm_purchase — use directly when the "Cost:" framing doesn't
-    fit (e.g. an offer paying the user)."""
+    fit (e.g. an offer paying the user). `silent` is for a bare channel,
+    whose send is loud by default."""
     body = (
         f"{description}\n\n"
         f"Click **Confirm** within {int(timeout)}s to proceed."
     )
     view = _ConfirmView(payer_id=payer.id, timeout=timeout, not_yours=not_yours)
     view.confirm.style = confirm_style
-    msg = await ctx.send(embed=emb(title, body, color), view=view)
+    msg = await ctx.send(embed=emb(title, body, color), view=view, **({"silent": True} if silent else {}))
 
     timed_out = await view.wait()
 
@@ -203,14 +206,21 @@ async def confirm_purchase(
     color: int = C_GOLD,
     confirm_style: discord.ButtonStyle = discord.ButtonStyle.success,
 ) -> bool:
-    """Show a Confirm/Cancel embed with a Cost line. Returns True only if
-    `payer` clicks Confirm."""
-    return await confirm_prompt(
+    """Show a Confirm/Cancel embed with a Cost line, saying what comes out of
+    savings when the wallet is short. Returns True only if `payer` clicks
+    Confirm."""
+    from src.spending import approve_savings, savings_needed, savings_note  # it imports this module
+    short = savings_needed(payer.id, cost, getattr(ctx, "guild", None))
+    note = f"\n{savings_note(payer.id, short)}" if short else ""
+    confirmed = await confirm_prompt(
         ctx,
         title=title,
-        description=f"{description}\n\n**Cost:** {cost:,} 🪙",
+        description=f"{description}\n\n**Cost:** {cost:,} 🪙{note}",
         payer=payer,
         timeout=timeout,
         color=color,
         confirm_style=confirm_style,
     )
+    if confirmed and short:
+        approve_savings(payer.id, short)
+    return confirmed

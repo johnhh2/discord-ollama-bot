@@ -39,6 +39,11 @@ class CapturingContext:
         return None
 
     @property
+    def uncaptured(self):
+        """The real ctx, for a prompt that has to be pressed."""
+        return self._ctx
+
+    @property
     def last(self):
         return self.captured[-1] if self.captured else None
 

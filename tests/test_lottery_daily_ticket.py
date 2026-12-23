@@ -165,7 +165,7 @@ async def test_daily_ticket_insufficient_funds_rolls_back_gate(db, monkeypatch):
 async def test_concurrent_daily_ticket_buys_grant_one(db, monkeypatch):
     """Two racing invocations must produce one ticket and one charge — the
     gate is claimed synchronously before the first await (AGENTS.md rules).
-    deduct_balance is wrapped with a real event-loop yield so the fake DB's
+    spend is wrapped with a real event-loop yield so the fake DB's
     synchronous saves can't mask the interleave."""
     _pin_clock(monkeypatch)
     ctx = _lottery_ctx(uid=9206)
@@ -173,13 +173,13 @@ async def test_concurrent_daily_ticket_buys_grant_one(db, monkeypatch):
     await _economy.add_balance(uid, 5_000)
     cog = _make_cog()
 
-    real_deduct = _economy.deduct_balance
+    from src.spending import spend as real_deduct
 
     async def _yielding_deduct(*args, **kwargs):
         await asyncio.sleep(0)
         return await real_deduct(*args, **kwargs)
 
-    monkeypatch.setattr("src.cogs.lottery_cog.deduct_balance", _yielding_deduct)
+    monkeypatch.setattr("src.cogs.lottery_cog.spend", _yielding_deduct)
 
     await asyncio.gather(
         cog.buy_daily_ticket(ctx.author, ctx.channel, ctx.guild),

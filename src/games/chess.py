@@ -15,7 +15,7 @@ from discord.ext import commands
 from src.helpers import (
     C_ORANGE,
     emb, C_RED, C_GOLD, C_BLUE, C_GREEN, C_GREY, C_PURPLE,
-    _delete_after, send_ephemeral, announce_record, parse_int_amount,
+    _delete_after, send_ephemeral, announce_record, parse_amount,
 )
 from src.confirm_view import confirm_prompt
 from src.command_menu import Action, Call, send_with_menu
@@ -760,13 +760,15 @@ class ChessCog(commands.Cog):
                 await self._start_bot_chess(ctx, elo)
                 return
 
-            # PvP wager: re-parse the trailing token with `k`/`m` shorthand support
+            # PvP wager: re-parse the trailing token as a coin amount
             # (bot-game Elo above stays a plain int). Default to 0 when the only
             # arg is the opponent mention.
             wager_token = args[-1] if args and not args[-1].startswith("<@") else "0"
-            amount = parse_int_amount(wager_token)
+            amount = await parse_amount(
+                ctx, wager_token, min_val=0,
+                error_msg="Wager must be a positive whole number (e.g. `100`, `2.5k`), or a share of your wallet (`50%`, `all`).",
+            )
             if amount is None:
-                await ctx.send("Wager must be a positive whole number (e.g. `100`, `2.5k`).")
                 return
             await self._start_pvp_chess(ctx, opponent, amount)
         finally:
