@@ -529,6 +529,8 @@ async def _named_deeds(uid: int):
     ("Studio 54 54", ("Studio 54", "54")),
     ("Car Wash 2", ("Car Wash 2", None)),                    # their own deed, not Car Wash for 2 coins
     ("Car Wash 2 90k", ("Car Wash 2", "90k")),
+    ("Car Wash bank", ("Car Wash", "bank")),
+    ("Studio 54 Bank", ("Studio 54", "Bank")),
     ("Car Wash fifty", ("Car Wash", "fifty")),               # a bad price is reported as a price
     ("Nowhere 50k", ("Nowhere", "50k")),
     ("Nowhere Special", ("Nowhere Special", None)),
@@ -566,14 +568,15 @@ async def test_sell_typed_with_no_price_keeps_the_whole_name_and_asks_for_one(db
     await _named_deeds(uid)
     asked = {}
 
-    async def _form(ctx, *, description, fields, **kwargs):
-        asked.update(description=description, fields=[f.key for f in fields])
-        return {"price": "200k"}                             # above the bank's buyback line
-    monkeypatch.setattr("src.cogs.assets_cog.open_form", _form)
+    async def _form(ctx, *, description, choices, **kwargs):
+        asked.update(description=description, labels=[c.label for c in choices])
+        return "price", {"price": "200k"}                             # above the bank's buyback line
+    monkeypatch.setattr("src.cogs.assets_cog.open_forms", _form)
 
     sent = await _typed("!assets sell Chicago Bears", uid)
 
-    assert "Chicago Bears" in asked["description"] and asked["fields"] == ["price"]
+    assert "Chicago Bears" in asked["description"]
+    assert asked["labels"] == ["Set a price", "Sell to Bank (51,000 coins)"]
     assert _state.property_owners["tattoo_parlor"]["list_price"] == 200_000
     assert sent[-1].title == "🏷️ Listed For Sale"
 
@@ -582,7 +585,7 @@ async def test_sell_typed_with_a_price_never_opens_the_form(db, monkeypatch):
     uid = 9122
     await _named_deeds(uid)
     form = AsyncMock()
-    monkeypatch.setattr("src.cogs.assets_cog.open_form", form)
+    monkeypatch.setattr("src.cogs.assets_cog.open_forms", form)
 
     await _typed("!assets sell Chicago Bears 200k", uid)
 
@@ -604,7 +607,7 @@ async def test_sell_with_no_price_names_the_whole_unknown_property(db):
 async def test_sell_never_asks_a_price_for_a_deed_you_dont_own(db, monkeypatch):
     await _named_deeds(9125)
     form = AsyncMock()
-    monkeypatch.setattr("src.cogs.assets_cog.open_form", form)
+    monkeypatch.setattr("src.cogs.assets_cog.open_forms", form)
     sent = await _typed("!assets sell Chicago Bears", 9126)
     assert "Not Yours" in sent[-1].title and form.await_count == 0
 
@@ -615,8 +618,8 @@ async def test_a_deed_sold_while_the_price_form_is_open_isnt_listed(db, monkeypa
 
     async def _form(ctx, **kwargs):
         _state.property_owners["tattoo_parlor"]["owner_id"] = uid + 1
-        return {"price": "50k"}
-    monkeypatch.setattr("src.cogs.assets_cog.open_form", _form)
+        return "price", {"price": "50k"}
+    monkeypatch.setattr("src.cogs.assets_cog.open_forms", _form)
 
     sent = await _typed("!assets sell Chicago Bears", uid)
 
@@ -907,6 +910,92 @@ async def test_bank_offer_includes_upgrade_in_value(db, monkeypatch):
     await AssetsCog.assets_sell.callback(cog, _ctx(uid), "Car", "Wash", str(value * 75 // 100))
     assert await get_balance(uid) == value * 75 // 100
     assert "car_wash" not in _state.property_owners
+
+
+async def test_typed_bank_sells_now_after_a_confirm(db, monkeypatch):
+    uid = 9084
+    await _named_deeds(uid)
+    prompts = []
+
+    async def _accept(ctx, **kwargs):
+        prompts.append(kwargs["description"])
+        return True
+    monkeypatch.setattr("src.cogs.assets_cog.confirm_prompt", _accept)
+
+    sent = await _typed("!assets sell Car Wash bank", uid)
+
+    assert "**15,000 🪙**" in prompts[0] and len(prompts) == 1
+    assert sent[-1].title == "🏦 Sold to the Bank"
+    assert await get_balance(uid) == 15_000
+    assert "car_wash" not in _state.property_owners and await _read_db_owner("car_wash") is None
+
+
+async def test_the_price_prompts_bank_button_sells_to_the_bank(db, monkeypatch):
+    uid = 9085
+    await _named_deeds(uid)
+
+    async def _bank(ctx, **kwargs):
+        return "bank", {}
+    monkeypatch.setattr("src.cogs.assets_cog.open_forms", _bank)
+
+    sent = await _typed("!assets sell Car Wash", uid)
+
+    assert sent[-1].title == "🏦 Sold to the Bank" and await get_balance(uid) == 15_000
+
+
+async def test_cancelling_a_bank_sale_keeps_the_deed_and_lists_nothing(db, monkeypatch):
+    uid = 9086
+    await _named_deeds(uid)
+
+    async def _decline(ctx, **kwargs):
+        return False
+    monkeypatch.setattr("src.cogs.assets_cog.confirm_prompt", _decline)
+
+    await _typed("!assets sell Car Wash bank", uid)
+
+    row = _state.property_owners["car_wash"]
+    assert row["owner_id"] == uid and row["list_price"] is None and await get_balance(uid) == 0
+
+
+async def test_a_deed_whose_name_ends_in_bank_isnt_sold_to_it(db):
+    from src.cogs.assets_cog import split_sale
+    await _named_deeds(9087)
+    _state.property_owners["hot_dog_cart"]["custom_name"] = "Car Wash Bank"
+    assert split_sale(("Car", "Wash", "Bank"), 9087) == ("Car Wash Bank", None)
+
+
+@pytest.mark.parametrize("price", ["bank", "1"])
+async def test_a_bank_sale_refuses_when_the_offer_moved_during_its_prompt(db, monkeypatch, price):
+    """Sold and bought back without its upgrade meanwhile, the deed must not
+    fetch the upgraded offer."""
+    uid = 9088
+    await _named_deeds(uid)
+    _state.property_owners["car_wash"]["upgraded"] = True
+
+    async def _accept(ctx, **kwargs):
+        _state.property_owners["car_wash"]["upgraded"] = False
+        return True
+    monkeypatch.setattr("src.cogs.assets_cog.confirm_prompt", _accept)
+
+    sent = await _typed(f"!assets sell Car Wash {price}", uid)
+
+    assert sent[-1].title == "🏦 Offer Changed"
+    assert _state.property_owners["car_wash"]["owner_id"] == uid and await get_balance(uid) == 0
+
+
+async def test_a_bank_sale_never_pays_for_a_deed_lost_during_its_prompt(db, monkeypatch):
+    uid = 9089
+    await _named_deeds(uid)
+
+    async def _accept(ctx, **kwargs):
+        _state.property_owners["car_wash"]["owner_id"] = uid + 1
+        return True
+    monkeypatch.setattr("src.cogs.assets_cog.confirm_prompt", _accept)
+
+    sent = await _typed("!assets sell Car Wash bank", uid)
+
+    assert sent[-1].title == "❌ Sale Failed" and await get_balance(uid) == 0
+    assert _state.property_owners["car_wash"]["owner_id"] == uid + 1
 
 
 # ── rename ───────────────────────────────────────────────────────────────────

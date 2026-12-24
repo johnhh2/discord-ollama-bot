@@ -332,7 +332,7 @@ def reset_bot_state(monkeypatch):
     monkeypatch.setattr(_ai_cog_mod, "open_form", _dismissed)  # `!ask`, `!story`, `!roleplay` forms
     import src.cogs.minecraft_cog as _mc_cog_mod
     monkeypatch.setattr(_mc_cog_mod, "open_form", _dismissed)  # bare `!mc buy` / `!mc sell`
-    monkeypatch.setattr(_assets_cog_mod, "open_form", _dismissed)  # `!assets sell <name>` with no price
+    monkeypatch.setattr(_assets_cog_mod, "open_forms", _dismissed)  # `!assets sell <name>` with no price
     for _prompt in ("pick_from_list", "pick_one_user"):  # `!assets gift` with no property or no user
         monkeypatch.setattr(_assets_cog_mod, _prompt, _dismissed)
     import src.cogs.announce_cog as _announce_cog_mod

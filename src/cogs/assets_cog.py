@@ -40,7 +40,7 @@ from src.rate_curves import property_pct_text
 from src.confirm_view import confirm_choice, confirm_prompt, confirm_purchase, price_changed
 from src.persistence import save_economy, save_property_owner, delete_property_owner, try_set_record
 from src.property_repair import auto_repair, auto_repair_on
-from src.settings_views import open_form, pick_from_list
+from src.settings_views import FormChoice, open_forms, pick_from_list
 from src.pickers import pick_one_user
 from src.spending import savings_needed, spendable
 from src import property_theft, state
@@ -59,6 +59,19 @@ def _pct(p: int) -> str:
     return f"+{p}%" if p >= 0 else f"−{-p}%"
 
 
+def _gamble_note(row: dict) -> str:
+    if not has_upgrade(row, "gamble"):
+        return ""
+    return f"\n🎲 Your {GAMBLE_NAME.lower()} ({_pct(row['gamble_pct'])}) is lost when it sells."
+
+
+def _sale_notes(pid: str, row: dict) -> str:
+    """What a bank-sale prompt warns about, below the price."""
+    retired = ("\n🚫 The bank has stopped selling this property: sold back, it leaves the market for good."
+               if is_retired(pid) else "")
+    return _gamble_note(row) + retired
+
+
 # Type words players can type; "marketing" and "campaign" name the gamble.
 _TYPE_WORDS = {"revenue": "revenue", "security": "security",
                "marketing": "gamble", "campaign": "gamble", "gamble": "gamble"}
@@ -69,8 +82,13 @@ def _reads_as_price(word: str) -> bool:
     return is_wallet_share(word) or parse_int_amount(word) is not None
 
 
+# Typed in place of a price: sell to the bank now instead of listing.
+BANK_WORD = "bank"
+
+
 def split_sale(args: tuple[str, ...], uid: int) -> tuple[str, str | None]:
-    """`!assets sell` words as (name, price). The last word is the price
+    """`!assets sell` words as (name, price), the price being an amount or
+    `BANK_WORD`. The last word is the price
     only when what is left names a property and the whole text isn't a deed
     of `uid`'s own, so a name typed with no price isn't cut short. With no
     property either way, a price-like last word still comes off the name the
@@ -79,7 +97,7 @@ def split_sale(args: tuple[str, ...], uid: int) -> tuple[str, str | None]:
     named = bool(rest) and find_property(rest) is not None
     whole_prop = find_property(whole)
     owns_whole = whole_prop is not None and (_owner_row(whole_prop["id"]) or {}).get("owner_id") == uid
-    if named and _reads_as_price(last) and not owns_whole:
+    if named and (_reads_as_price(last) or last.lower() == BANK_WORD) and not owns_whole:
         return rest, last
     if whole_prop is not None:
         return whole, None
@@ -583,14 +601,47 @@ class AssetsCog(commands.Cog):
             await announce_record(ctx.channel, "highest_property_value", member.display_name, value, holder_id=uid)
 
     # ── !assets sell / unlist ─────────────────────────────────────────────
+    async def _sell_to_bank(self, ctx: commands.Context, prop: dict, offer: int) -> None:
+        """Sell the author's deed to the bank for the `offer` they confirmed.
+        The confirm is a long await, so the deed and its offer are checked
+        again, then claimed synchronously."""
+        uid, pid = ctx.author.id, prop["id"]
+        row = _owner_row(pid)
+        if row is None or row["owner_id"] != uid:
+            await ctx.send(embed=emb("❌ Sale Failed", f"You no longer own {_fmt_prop(prop)}.", C_RED))
+            return
+        current = bank_buyback_offer(pid, row)
+        if current != offer:
+            await ctx.send(embed=emb(
+                "🏦 Offer Changed",
+                f"The bank now offers **{current:,} 🪙** for {_fmt_prop(prop, row)}. "
+                "Nothing was sold; sell again at the new offer.", C_RED))
+            return
+        state.property_owners.pop(pid, None)     # claim, sync
+        try:
+            await add_balance(uid, offer)
+            await delete_property_owner(pid)
+        except Exception:
+            state.property_owners[pid] = row     # roll back on failure
+            raise
+        after = ("The bank has stopped selling it, so it's off the market for good." if is_retired(pid)
+                 else "It's back on the open market (`!assets browse`).")
+        await ctx.send(embed=emb(
+            "🏦 Sold to the Bank",
+            f"The bank bought {_fmt_prop(prop, row)} for **{offer:,} 🪙**. {after}",
+            C_GREEN,
+        ))
+
     @cmd_assets.command(name="sell",
-                        help="List a property on the cross-server market; at 75% of value or less the bank buys it instantly", usage="<name> [price]")
+                        help="List a property on the cross-server market, or sell it to the bank instantly for 75% of its value", usage="<name> [price|bank]")
     async def assets_sell(self, ctx: commands.Context, *args):
         if not args:
             await ctx.send(embed=emb(
                 "🏷️ Sell a Property",
                 "Usage: `!assets sell <property name> [price]` — lists it on the "
                 "cross-server market; leave the price out to be asked for it. "
+                f"`!assets sell <name> {BANK_WORD}` sells it to the bank now for "
+                f"{PROPERTY_BANK_BUYBACK_PCT}% of its value. "
                 "`!assets unlist <name>` removes the listing.",
                 C_PURPLE,
             ))
@@ -610,15 +661,40 @@ class AssetsCog(commands.Cog):
             await ctx.send(embed=emb("❌ Not Yours", f"You don't own {_fmt_prop(prop)}.", C_RED))
             return
         if price_str is None:
-            from src.assets_view import SALE_PRICE_FIELD
-            values = await open_form(
-                ctx, title="🏷️ Sell a Property", button="Set a price…", fields=(SALE_PRICE_FIELD,),
+            from src.assets_view import SALE_PRICE_FIELD, bank_sale_label
+            picked = await open_forms(
+                ctx, title="🏷️ Sell a Property",
                 description=f"What's your asking price for {_fmt_prop(prop, _mine())}?\n"
-                            f"Typed: `!assets sell {name} <price>`.",
+                            f"Typed: `!assets sell {name} <price>`, or `{BANK_WORD}` as the price "
+                            "to sell it to the bank now.",
+                choices=(
+                    FormChoice("price", "Set a price", (SALE_PRICE_FIELD,), title="Sell a property",
+                               style=discord.ButtonStyle.primary),
+                    FormChoice(BANK_WORD, bank_sale_label(pid, _mine())),
+                ),
             )
-            if not values:
+            if not picked:
                 return
-            price_str = values["price"]
+            key, values = picked
+            price_str = BANK_WORD if key == BANK_WORD else values["price"]
+        if price_str.lower() == BANK_WORD:
+            row = _mine()
+            if row is None:
+                await ctx.send(embed=emb("❌ Not Yours", f"You no longer own {_fmt_prop(prop)}.", C_RED))
+                return
+            offer = bank_buyback_offer(pid, row)
+            if await confirm_prompt(
+                ctx,
+                title="🏦 Sell to the Bank",
+                description=(
+                    f"Sell {_fmt_prop(prop, row)} to the bank for **{offer:,} 🪙**? That's "
+                    f"{PROPERTY_BANK_BUYBACK_PCT}% of its **{property_value(pid, row):,} 🪙** value, "
+                    f"paid instantly with no market fee.{_sale_notes(pid, row)}"
+                ),
+                payer=ctx.author,
+            ):
+                await self._sell_to_bank(ctx, prop, offer)
+            return
         price = await parse_amount(ctx, price_str)
         if price is None:
             return
@@ -636,11 +712,6 @@ class AssetsCog(commands.Cog):
         # guaranteed exit with no market fee. Declining lists as normal.
         value = property_value(pid, row)
         offer = bank_buyback_offer(pid, row)
-        gamble_note = (f"\n🎲 Your {GAMBLE_NAME.lower()} ({_pct(row['gamble_pct'])}) is lost when it sells."
-                       if has_upgrade(row, "gamble") else "")
-        retired = is_retired(pid)
-        retired_note = ("\n🚫 The bank has stopped selling this property: sold back, it leaves the market for good."
-                        if retired else "")
         if int(price) <= value * PROPERTY_BANK_BUYBACK_PCT // 100:
             accepted = await confirm_prompt(
                 ctx,
@@ -649,32 +720,13 @@ class AssetsCog(commands.Cog):
                     f"You're listing {_fmt_prop(prop, row)} at **{price:,} 🪙** — at or below "
                     f"**{PROPERTY_BANK_BUYBACK_PCT}%** of its **{value:,} 🪙** value.\n"
                     f"The bank offers **{offer:,} 🪙** ({PROPERTY_BANK_BUYBACK_PCT}% of value) "
-                    f"to buy it back instantly, no market fee.{gamble_note}{retired_note}\n\n"
+                    f"to buy it back instantly, no market fee.{_sale_notes(pid, row)}\n\n"
                     "**Confirm** to sell to the bank now • **Cancel** to list on the market instead."
                 ),
                 payer=ctx.author,
             )
             if accepted:
-                # The confirm wait is a long await — re-validate the deed is
-                # still ours and unsold, then claim synchronously.
-                row = _owner_row(pid)
-                if row is None or row["owner_id"] != uid:
-                    await ctx.send(embed=emb("❌ Sale Failed", f"You no longer own {_fmt_prop(prop)}.", C_RED))
-                    return
-                state.property_owners.pop(pid, None)     # claim, sync
-                try:
-                    await add_balance(uid, offer)
-                    await delete_property_owner(pid)
-                except Exception:
-                    state.property_owners[pid] = row     # roll back on failure
-                    raise
-                after = ("The bank has stopped selling it, so it's off the market for good." if retired
-                         else "It's back on the open market (`!assets browse`).")
-                await ctx.send(embed=emb(
-                    "🏦 Sold to the Bank",
-                    f"The bank bought {_fmt_prop(prop, row)} for **{offer:,} 🪙**. {after}",
-                    C_GREEN,
-                ))
+                await self._sell_to_bank(ctx, prop, offer)
                 return
             # Declined or timed out: list it instead, if it is still ours.
             # The prompt is a long await, and a buyer may have taken it.
@@ -697,7 +749,7 @@ class AssetsCog(commands.Cog):
             "🏷️ Listed For Sale",
             f"{_fmt_prop(prop, row)} is now listed at **{price:,} 🪙** on the cross-server market.\n"
             f"You'll receive **{price - fee:,} 🪙** after the {PROPERTY_SALE_FEE_PCT}% market fee. "
-            f"It keeps earning revenue for you until it sells.{gamble_note}",
+            f"It keeps earning revenue for you until it sells.{_gamble_note(row)}",
             C_GREEN,
         ))
 

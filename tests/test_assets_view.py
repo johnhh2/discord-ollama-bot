@@ -179,12 +179,8 @@ async def test_manage_shows_the_actions_for_the_picked_deed(db, forwarded):
     assert forwarded[-1] == ("unlist", (), {"name": "lemonade_stand"})
     await _button(view, "Gift").callback(_interaction(1))
     assert forwarded[-1] == ("gift", ("lemonade_stand",), {})     # no user: the command asks who
-    press = _interaction(1)
-    await _button(view, "Sell").callback(press)
-    modal = press.response.send_modal.await_args.args[0]
-    modal._inputs["price"]._value = "40k"
-    await modal.on_submit(_interaction(1))
-    assert forwarded[-1] == ("sell", ("lemonade_stand", "40k"), {})
+    await _button(view, "Sell").callback(_interaction(1))
+    assert forwarded[-1] == ("sell", ("lemonade_stand",), {})     # no price: the command opens the sell menu
 
 
 async def test_manage_hides_unlist_and_upgrade_when_they_dont_apply(db):

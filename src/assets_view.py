@@ -18,17 +18,21 @@ from discord import ui
 from src.forwarding import button_context, forward, refusal_for
 from src.helpers import emb, C_PURPLE
 from src.permissions import is_silenced
-from src.properties import PROPERTIES_BY_ID, PROPERTY_BANK_BUYBACK_PCT, can_buy_upgrade, upgrade_types_for
+from src.properties import PROPERTIES_BY_ID, PROPERTY_BANK_BUYBACK_PCT, bank_buyback_offer, can_buy_upgrade, upgrade_types_for
 from src.property_repair import auto_repair_on
 from src.property_theft import damaged_deeds, is_damaged
 from src.settings_views import Field, FormModal, MAX_OPTIONS
 
 ASSETS_TIMEOUT = 300.0
 _MAX_SELECTS = 4  # rows 0-3; row 4 holds the buttons
-# Asked by the Sell button and by `!assets sell <name>` typed with no price.
+# Asked by the sell menu: `!assets sell <name>` with no price, which the Sell button runs.
 SALE_PRICE_FIELD = Field(
     "price", "Asking price", placeholder="250k", max_length=12,
     description=f"At {PROPERTY_BANK_BUYBACK_PCT}% of its value or less, the bank offers to buy it instantly.")
+
+
+def bank_sale_label(pid: str, row: dict) -> str:
+    return f"Sell to Bank ({bank_buyback_offer(pid, row):,} coins)"
 
 
 class AssetsView(ui.View):
@@ -189,12 +193,9 @@ class AssetsView(ui.View):
         await self.run(interaction, "autorepair", content="!assets autorepair")
 
     async def _sell(self, interaction):
-        pid = self.choice
-
-        async def submitted(submit, values):
-            price = values["price"]
-            await self.run(submit, "sell", pid, price, content=f"!assets sell {pid} {price}")
-        await interaction.response.send_modal(FormModal("Sell a property", (SALE_PRICE_FIELD,), on_submit=submitted))
+        # With no price, the command opens the sell menu. A modal opened here
+        # couldn't hold its Sell to Bank button.
+        await self.run(interaction, "sell", self.choice, content=f"!assets sell {self.choice}")
 
     async def _rename(self, interaction):
         pid = self.choice
