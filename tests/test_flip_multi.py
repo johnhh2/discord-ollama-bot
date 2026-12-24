@@ -249,7 +249,7 @@ async def _typed(content: str, monkeypatch):
     calls, sent = [], []
 
     async def _play(author, channel, guild, amount, n=1, side=None, **kw):
-        calls.append((amount, n, side))
+        calls.append((amount, n, side, kw["ratio"]) if kw.get("ratio") else (amount, n, side))
     monkeypatch.setattr(_flip, "play_flip", _play)
     monkeypatch.setattr(_flip, "check_game_channel", AsyncMock(return_value=False))
 
@@ -282,6 +282,9 @@ async def _typed(content: str, monkeypatch):
     ("!flip 50k 3", (50_000, 3, None)),
     ("!flip 50k 3 t", (50_000, 3, "tails")),
     ("!coinflip 1k h", (1_000, 1, "heads")),
+    ("!flip 1:20 2k", (2_000, 1, None, 20)),
+    ("!flip 2k 1:20", (2_000, 1, None, 20)),
+    ("!flip 1:4 all", (1_000_000, 1, None, 4)),
 ])
 async def test_typed_flip_forms_parse(db, monkeypatch, content, expected):
     await _economy.add_balance(95, 1_000_000)
@@ -297,4 +300,67 @@ async def test_typed_flip_usage_names_the_command_once(db, monkeypatch):
         raise commands.BadArgument("x")
     monkeypatch.setattr(commands.Group, "_parse_arguments", _bad)
     _, sent = await _typed("!flip 50k tails", monkeypatch)
-    assert sent == ["❌ Usage: `!flip [amount] [n] [heads|tails]`"]
+    assert sent == ["❌ Usage: `!flip [amount] [n|1:ratio] [heads|tails]`"]
+
+
+# ── Ratio flips (!flip 1:20 2k) ──────────────────────────────────────────────
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content, reply", [
+    ("!flip 1:20", "Add the coins to bet"),
+    ("!flip 1:1 2k", "A ratio goes from"),
+    ("!flip 1:0 2k", "A ratio goes from"),
+    ("!flip 1:1001 2k", "A ratio goes from"),
+    ("!flip 3:4 2k", "A ratio goes from"),
+    ("!flip 1:2.5 2k", "A ratio goes from"),
+    ("!flip 1:20 1:20", "Please provide a positive"),
+    ("!flip 1:20 2k tails", "A ratio is a single flip"),
+    ("!flip 1:20 2k 5", "A ratio is a single flip"),
+])
+async def test_bad_ratio_forms_are_refused(db, monkeypatch, content, reply):
+    await _economy.add_balance(95, 1_000_000)
+    calls, sent = await _typed(content, monkeypatch)
+    assert calls == [] and len(sent) == 1 and sent[0].startswith(reply), sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("roll, balance", [(0.0499, 10_000 - 2_000 + 40_000), (0.05, 10_000 - 2_000)])
+async def test_ratio_flip_pays_20x_on_a_5_percent_roll(db, monkeypatch, roll, balance):
+    ctx = _ctx(uid=96)
+    await _economy.add_balance(96, 10_000)
+    monkeypatch.setattr(random, "random", lambda: roll)
+    await FlipCog(bot=_StubBot()).cmd_flip.callback(FlipCog(bot=_StubBot()), ctx, amount="1:20", n="2k")
+    assert await _economy.get_balance(96) == balance
+    view = _result_views(ctx)[0]
+    assert [b.label for b in view.children] == ["Flip Again · 2,000 🪙 at 1:20", "2x · 4,000 🪙 at 1:20"]
+    view.stop()
+
+
+@pytest.mark.asyncio
+async def test_ratio_flip_replay_keeps_the_ratio(db, monkeypatch):
+    ctx = _ctx(uid=97)
+    await _economy.add_balance(97, 10_000)
+    rolls = iter([0.99, 0.01])
+    monkeypatch.setattr(random, "random", lambda: next(rolls))
+    await play_flip(ctx.author, ctx.channel, ctx.guild, 1_000, play_again=True, ratio=20)
+    await _result_views(ctx)[0].children[1].callback(_FakeInteraction(ctx.author))   # 2x
+    assert await _economy.get_balance(97) == 10_000 - 1_000 - 2_000 + 40_000
+    for v in _result_views(ctx):
+        v.stop()
+
+
+@pytest.mark.asyncio
+async def test_ratio_flip_records_carry_the_payout_and_the_odds(db, monkeypatch):
+    from src.persistence import load_records
+    ctx = _ctx(uid=98)
+    await _economy.add_balance(98, 10_000)
+    monkeypatch.setattr(random, "random", lambda: 0.99)
+    await play_flip(ctx.author, ctx.channel, ctx.guild, 2_000, ratio=20)
+    loss = (await load_records(42))["gambling_loss"]
+    assert loss["value"] == 2_000
+    assert _economy.format_loss_record_detail(loss) == "Flip • Bet: 2,000 🪙 • Odds: 1:20"
+
+    _state.rigged_flips[98] = 1   # a rig wins at any odds, once
+    await play_flip(ctx.author, ctx.channel, ctx.guild, 2_000, ratio=20)
+    assert 98 not in _state.rigged_flips
+    assert (await load_records(42))["flip"]["value"] == 40_000

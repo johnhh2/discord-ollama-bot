@@ -454,7 +454,7 @@ class UtilityCog(commands.Cog):
             embed.add_field(
                 name="💰 Gambling",
                 value=(
-                    "`!flip <amount>` — 50/50 coinflip\n"
+                    "`!flip <amount>` — 50/50 coinflip; `!flip 1:20 <amount>` is a 5% chance at 20x\n"
                     "`!race @Bot [amount]` — Race the bot: a coin flip with a track (a win doubles the bet)\n"
                     "`!slots <amount>` — 3-reel slot machine with progressive jackpot\n"
                     "`!scratches` — Play all of your daily scratchoffs, then bet what you won\n"

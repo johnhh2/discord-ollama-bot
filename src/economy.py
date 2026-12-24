@@ -1071,6 +1071,8 @@ def format_loss_record_detail(rec: dict) -> str:
     if bet is not None:
         coins = int(rec.get("coins") or 1)
         parts.append(f"Bet: {coins} × {bet:,} 🪙" if coins > 1 else f"Bet: {bet:,} 🪙")
+    if rec.get("ratio"):
+        parts.append(f"Odds: 1:{rec['ratio']:,}")
     if rec.get("symbols"):
         parts.append(f"Symbols: {rec['symbols']}")
     if rec.get("player_hand"):

@@ -68,7 +68,7 @@ GAMBLING_THREAD_COMMANDS: frozenset[str] = frozenset({
 # The thread's first message lists these, in this order.
 GAMBLING_THREAD_COMMAND_LINES: tuple[str, ...] = (
     "`!slots <amount>` — 3-reel slot machine with progressive jackpot",
-    "`!flip <amount>` — 50/50 coinflip",
+    "`!flip <amount>` — 50/50 coinflip; `!flip 1:20 <amount>` is a 5% chance at 20x",
     "`!scratches` — all of your daily scratchoffs",
     "`!visitor` — answer a visitor waiting for you",
     "`!blackjack <amount>` — Hit / Stand / Double Down",
